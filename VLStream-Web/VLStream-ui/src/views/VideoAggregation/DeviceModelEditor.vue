@@ -98,12 +98,12 @@
                 <el-option :label="$tp('子设备')" value="SUB_DEVICE" />
               </el-select>
               <el-select v-model="product.protocolType" :placeholder="$tp('接入协议')" style="width: 170px">
-                <el-option label="VLS MQTT v3.0" value="VLS_MQTT_V3" />
-                <el-option label="VLS MQTT v2.2" value="VLS_MQTT_V2" />
-                <el-option label="GB/T 28181" value="GB28181" />
-                <el-option label="RTSP" value="RTSP" />
-                <el-option label="HTTP JSON" value="HTTP_JSON" />
-                <el-option label="TCP RAW" value="TCP_RAW" />
+                <el-option
+                  v-for="opt in PROTOCOL_OPTIONS"
+                  :key="opt.value"
+                  :label="$tp(opt.label)"
+                  :value="opt.value"
+                />
               </el-select>
             </div>
           </el-form-item>
@@ -175,8 +175,8 @@
                 <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('**加粗重点**')">B</button>
                 <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('*斜体说明*')">I</button>
                 <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n## 接入说明\n')">H2</button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n- 支持 MQTT v3.0 物模型上报\n')">• List</button>
-                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n`vlstream/v3.0/dev/{deviceId}/up`\n')">&lt;/&gt;</button>
+                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n- 支持 VLStream MQTT 协议上报与远程控制\n')">• List</button>
+                <button type="button" class="pro-rich-tool-btn" @click="appendDetailSnippet('\n`温度 / 湿度 / 设备状态`\n')">&lt;/&gt;</button>
               </div>
               <el-input
                 v-model="product.detailHtml"
@@ -197,7 +197,7 @@
       <!-- TAB 2: 创建主表 (Schema 驱动物模型 TSL + 视图卡片) -->
       <div v-show="activeTab === 'tsl'" class="tab-panel">
         <div class="trait-bar">
-          <span class="trait-label">{{ $tp('能力积木 (Traits)') }}：</span>
+          <span class="trait-label">{{ $tp('预置能力') }}：</span>
           <el-checkbox-group v-model="selectedTraits" @change="onTraitsChanged">
             <el-checkbox v-for="t in allTraits" :key="t.traitCode" :value="t.traitCode">
               {{ t.name }}
@@ -258,13 +258,13 @@
           <el-table-column prop="name" :label="$tp('属性名称')" min-width="160" />
           <el-table-column prop="dataType" :label="$tp('数据类型')" width="130">
             <template #default="{ row }">
-              <span class="pro-status-pill is-blue">{{ row.dataType }}</span>
+              <span class="pro-status-pill is-blue" :title="row.dataType">{{ $tp(formatDataType(row.dataType)) }}</span>
             </template>
           </el-table-column>
           <el-table-column prop="accessMode" :label="$tp('读写权限')" width="110">
             <template #default="{ row }">
               <span class="pro-status-pill" :class="row.accessMode === 'rw' ? 'is-green' : 'is-gray'">
-                {{ row.accessMode }}
+                {{ $tp(formatAccessMode(row.accessMode)) }}
               </span>
             </template>
           </el-table-column>
@@ -288,7 +288,7 @@
         </el-table>
 
         <div class="pro-toolbar" style="margin-top: 22px">
-          <div class="pro-section-title">{{ $tp('事件定义 (Events)') }}</div>
+          <div class="pro-section-title">{{ $tp('事件定义') }}</div>
           <el-button class="pro-btn-soft" size="small" @click="openEventDialog">
             <el-icon><Plus /></el-icon>
             <span>{{ $tp('新增事件') }}</span>
@@ -330,7 +330,7 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="preview">{{ $tp('预览设备详情') }}</el-dropdown-item>
-                    <el-dropdown-item command="json">{{ $tp('查看 TSL Schema') }}</el-dropdown-item>
+                    <el-dropdown-item command="json">{{ $tp('查看模型配置') }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -356,27 +356,27 @@
             </div>
             <div class="view-card-foot muted">
               <span>{{ product.productKey }}</span>
-              <span>TSL v{{ product.publishedVersion || 1 }}</span>
+              <span>{{ $tp('版本') }} v{{ product.publishedVersion || 1 }}</span>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- TAB 3: 创建状态表 (数字影子 Reported vs Desired) -->
+      <!-- TAB 3: 创建状态表 (数字影子) -->
       <div v-show="activeTab === 'shadow'" class="tab-panel">
         <div class="notice-banner">
-          {{ $tp('状态表由物模型 TSL 属性自动投影为设备数字影子 (Reported vs Desired)，无需手动建物理表') }}
+          {{ $tp('状态表根据主表属性自动生成，自动记录设备最新上报值与平台下发期望值，无需手动建表。') }}
         </div>
         <div class="shadow-grid">
           <div>
-            <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('影子字段映射') }}</div>
+            <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('状态字段映射') }}</div>
             <el-table :data="tsl.properties" class="pro-table">
               <el-table-column prop="identifier" :label="$tp('属性标识')" min-width="140" />
               <el-table-column prop="name" :label="$tp('名称')" min-width="140" />
-              <el-table-column :label="$tp('影子通道')" min-width="170">
+              <el-table-column :label="$tp('状态同步方式')" min-width="170">
                 <template #default="{ row }">
                   <span class="pro-status-pill" :class="row.accessMode === 'rw' ? 'is-green' : 'is-blue'">
-                    reported{{ row.accessMode === 'rw' ? ' + desired' : '' }}
+                    {{ row.accessMode === 'rw' ? $tp('上报 + 远程可改') : $tp('仅设备上报') }}
                   </span>
                 </template>
               </el-table-column>
@@ -384,7 +384,7 @@
           </div>
           <div>
             <div class="pro-toolbar">
-              <div class="pro-section-title">{{ $tp('影子文档 Schema 预览') }}</div>
+              <div class="pro-section-title">{{ $tp('状态数据结构预览') }}</div>
               <el-button class="pro-btn-soft" size="small" @click="copyText(shadowSchemaPreview)">
                 {{ $tp('复制 JSON') }}
               </el-button>
@@ -394,10 +394,10 @@
         </div>
       </div>
 
-      <!-- TAB 4: 控制面板 (TSL Services) -->
+      <!-- TAB 4: 控制面板 -->
       <div v-show="activeTab === 'control'" class="tab-panel">
         <div class="pro-toolbar">
-          <div class="pro-section-title">{{ $tp('服务指令定义 (Services)') }}</div>
+          <div class="pro-section-title">{{ $tp('控制指令定义') }}</div>
           <el-button class="pro-btn-primary" @click="openServiceDialog">
             <el-icon><Plus /></el-icon>
             <span>{{ $tp('新增指令') }}</span>
@@ -409,11 +409,13 @@
           <el-table-column prop="name" :label="$tp('指令名称')" min-width="200" />
           <el-table-column prop="callType" :label="$tp('调用方式')" width="130">
             <template #default="{ row }">
-              <span class="pro-status-pill is-blue">{{ row.callType }}</span>
+              <span class="pro-status-pill is-blue">{{ $tp(formatCallType(row.callType)) }}</span>
             </template>
           </el-table-column>
           <el-table-column :label="$tp('输入参数')" min-width="180">
-            <template #default="{ row }">{{ JSON.stringify(row.inputParams || []) }}</template>
+            <template #default="{ row }">
+              {{ row.inputParams?.length ? row.inputParams.map(p => p.name || p.identifier).join(', ') : $tp('无参数') }}
+            </template>
           </el-table-column>
           <el-table-column :label="$tp('操作')" width="100" align="right">
             <template #default="{ $index }">
@@ -429,7 +431,7 @@
           <div v-for="svc in tsl.services" :key="svc.identifier" class="preview-card">
             <div class="pc-head">
               <strong>{{ svc.name }}</strong>
-              <span class="pro-status-pill is-blue">{{ svc.callType }}</span>
+              <span class="pro-status-pill is-blue">{{ $tp('远程控制') }}</span>
             </div>
             <div class="pc-sub">{{ svc.identifier }}</div>
             <el-button class="pro-btn-soft" size="small" style="align-self: flex-end">{{ $tp('下发指令') }}</el-button>
@@ -441,9 +443,9 @@
           >
             <div class="pc-head">
               <strong>{{ rwProp.name }}</strong>
-              <span class="pro-status-pill is-green">rw</span>
+              <span class="pro-status-pill is-green">{{ $tp('参数设置') }}</span>
             </div>
-            <div class="pc-sub">{{ rwProp.identifier }} ({{ rwProp.dataType }})</div>
+            <div class="pc-sub">{{ rwProp.identifier }} ({{ $tp(formatDataType(rwProp.dataType)) }})</div>
             <el-button class="pro-btn-soft" size="small" style="align-self: flex-end">{{ $tp('期望值设置') }}</el-button>
           </div>
         </div>
@@ -553,7 +555,7 @@
                     <el-icon :size="18" color="#64748b"><Plus /></el-icon>
                     <span>{{ $tp('新建解释器') }}</span>
                     <span class="hint-caption" style="margin-left: 8px">
-                      ({{ $tp('仅支持 JSONPath / 受限沙箱脚本，永久禁止 .so/.dll 原生动态库') }})
+                      ({{ $tp('支持字段映射与安全脚本解析（不支持原生二进制插件）') }})
                     </span>
                   </div>
 
@@ -565,8 +567,8 @@
                   >
                     <div class="codec-main">
                       <strong>{{ codec.name }}</strong>
-                      <span class="pro-status-pill is-blue">{{ codec.codecType }}</span>
-                      <span class="pro-sub-text">{{ codec.direction }} · {{ codec.scriptContent }}</span>
+                      <span class="pro-status-pill is-blue">{{ $tp(formatCodecType(codec.codecType)) }}</span>
+                      <span class="pro-sub-text">{{ $tp(formatCodecDirection(codec.direction)) }} · {{ codec.scriptContent }}</span>
                     </div>
                     <div class="codec-actions">
                       <span v-if="idx === 0" class="codec-active-badge">
@@ -665,7 +667,7 @@
                     <el-table-column prop="name" :label="$tp('触发器名称')" min-width="115" show-overflow-tooltip />
                     <el-table-column prop="identifier" :label="$tp('监控字段')" min-width="95" />
                     <el-table-column :label="$tp('触发条件')" min-width="95">
-                      <template #default="{ row }">{{ row.conditionOp }} {{ row.thresholdX }}</template>
+                      <template #default="{ row }">{{ $tp(formatCondition(row.conditionOp)) }} {{ row.thresholdX }}</template>
                     </el-table-column>
                     <el-table-column prop="cooldownSeconds" :label="$tp('防抖 (秒)')" width="92" />
                     <el-table-column :label="$tp('是否启用')" width="84">
@@ -714,7 +716,9 @@
                     <el-table-column prop="name" :label="$tp('任务名称')" min-width="120" show-overflow-tooltip />
                     <el-table-column prop="serviceIdentifier" :label="$tp('下发指令')" min-width="95" />
                     <el-table-column prop="triggerTime" :label="$tp('触发时间 (Asia/Shanghai)')" min-width="125" />
-                    <el-table-column prop="cycleType" :label="$tp('周期')" width="84" />
+                    <el-table-column :label="$tp('周期')" width="84">
+                      <template #default="{ row }">{{ $tp(formatCycleType(row.cycleType)) }}</template>
+                    </el-table-column>
                     <el-table-column :label="$tp('操作')" width="122" align="right" fixed="right">
                       <template #default="{ row }">
                         <div class="pro-row-actions">
@@ -740,12 +744,18 @@
                     </el-button>
                   </div>
                   <div class="notice-banner" style="margin-bottom: 12px">
-                    {{ $tp('自动启用 SSRF 防护，默认拦截回环与内网保留网段，禁用 HTTP 重定向') }}
+                    {{ $tp('仅支持推送至公网合法接口，系统自动拦截内网地址以保障安全。') }}
                   </div>
                   <el-table :data="webhookRoutes" class="pro-table">
                     <el-table-column prop="name" :label="$tp('规则名称')" min-width="150" />
-                    <el-table-column prop="routeType" :label="$tp('类型')" width="140" />
-                    <el-table-column prop="configJson" :label="$tp('目标配置')" show-overflow-tooltip />
+                    <el-table-column :label="$tp('类型')" width="110">
+                      <template #default>
+                        <span class="pro-status-pill is-blue">{{ $tp('HTTP 推送') }}</span>
+                      </template>
+                    </el-table-column>
+                    <el-table-column :label="$tp('目标地址')" show-overflow-tooltip>
+                      <template #default="{ row }">{{ extractRouteTarget(row.configJson) }}</template>
+                    </el-table-column>
                     <el-table-column :label="$tp('操作')" width="90" align="right">
                       <template #default="{ row }">
                         <el-button link type="danger" @click="removeRoute(row.id)">
@@ -763,11 +773,13 @@
                     <el-button class="pro-btn-primary" @click="openOssRouteDialog">{{ $tp('绑定 OSS 文件路由') }}</el-button>
                   </div>
                   <div class="notice-banner" style="margin-bottom: 12px">
-                    {{ $tp('文件通道使用受控对象存储 sys_oss_config（强制租户前缀），禁止本地任意磁盘路径') }}
+                    {{ $tp('文件通道使用平台对象存储（按租户隔离保存），无需配置本地服务器路径。') }}
                   </div>
                   <el-table :data="ossRoutes" class="pro-table">
                     <el-table-column prop="name" :label="$tp('规则名称')" min-width="160" />
-                    <el-table-column prop="configJson" :label="$tp('目标配置')" show-overflow-tooltip />
+                    <el-table-column :label="$tp('目标地址')" show-overflow-tooltip>
+                      <template #default="{ row }">{{ extractRouteTarget(row.configJson) }}</template>
+                    </el-table-column>
                     <el-table-column :label="$tp('操作')" width="90" align="right">
                       <template #default="{ row }">
                         <el-button link type="danger" @click="removeRoute(row.id)">
@@ -805,7 +817,7 @@
                 <!-- MQ / DB Phase 4 Spec -->
                 <template v-else>
                   <div class="notice-banner">
-                    {{ $tp('MQ（Kafka / RabbitMQ / RocketMQ）与外部数据库异步连接池将在 Phase 4 交付，当前推荐使用 Webhook 与受控 OSS 转发。') }}
+                    {{ $tp('敬请期待：消息队列与外部数据库同步功能即将上线，当前可先使用 API 推送或文件归档。') }}
                   </div>
                 </template>
               </template>
@@ -815,7 +827,7 @@
                 <div class="pro-toolbar">
                   <div class="pro-toolbar-left">
                     <span class="pro-section-title">{{ $tp('静态数据(JSON)') }}</span>
-                    <el-select v-model="feedForm.deviceId" clearable :placeholder="$tp('仅校验不落库（Dry Run）')" style="width: 240px">
+                    <el-select v-model="feedForm.deviceId" clearable :placeholder="$tp('仅校验格式（不写入设备数据）')" style="width: 240px">
                       <el-option v-for="d in productDevices" :key="d.deviceId" :label="`${d.deviceName} (${d.deviceId})`" :value="d.deviceId" />
                     </el-select>
                   </div>
@@ -879,22 +891,22 @@
                   <div class="pro-kpi-card">
                     <div class="pro-kpi-badge tone-green"><el-icon><CircleCheckFilled /></el-icon></div>
                     <div>
-                      <div class="pro-kpi-label">{{ $tp('受控存储引擎') }}</div>
+                      <div class="pro-kpi-label">{{ $tp('存储引擎') }}</div>
                       <div class="pro-kpi-value-row">
-                        <span class="pro-kpi-value" style="font-size: 18px">sys_oss_config</span>
+                        <span class="pro-kpi-value" style="font-size: 16px">{{ $tp('平台对象存储') }}</span>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="notice-banner">
-                  {{ $tp('文件通道使用受控对象存储 sys_oss_config（强制租户前缀），禁止本地任意磁盘路径') }}
+                  {{ $tp('文件通道使用平台对象存储（按租户隔离保存），无需配置本地服务器路径。') }}
                 </div>
               </template>
               <template v-else-if="fileStage === 'to'">
                 <div class="pro-smart-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
                   <div class="pro-smart-card">
                     <div>
-                      <strong style="display: block; margin-bottom: 6px">MinIO / OSS</strong>
+                      <strong style="display: block; margin-bottom: 6px">{{ $tp('平台对象存储') }}</strong>
                       <div class="hint-caption">{{ $tp('使用平台默认受控对象存储与租户隔离前缀') }}</div>
                     </div>
                     <el-button class="pro-btn-primary" style="align-self: flex-start" @click="openOssRouteDialog">
@@ -905,7 +917,7 @@
               </template>
               <template v-else>
                 <div class="notice-banner">
-                  {{ $tp('请通过 /vls/file/upload 或 MQTT 事件上报携带 MinIO 对象键完成文件校验。') }}
+                  {{ $tp('请通过标准文件上传接口或设备事件消息携带文件标识完成文件校验。') }}
                 </div>
               </template>
             </template>
@@ -913,9 +925,9 @@
             <!-- AUDIO & VIDEO CHANNEL (Decoupled Media Plane) -->
             <template v-else>
               <template v-if="avStage === 'from'">
-                <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('From (媒体接入)') }}</div>
+                <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('媒体接入') }}</div>
                 <div class="notice-banner" style="margin-bottom: 14px">
-                  {{ $tp('控制面由物模型 video_stream / ptz_control Trait 驱动，视频流帧不进入 MQTT。') }}
+                  {{ $tp('控制指令由平台统一下发，音视频实时流不占用消息通道。') }}
                 </div>
                 <table class="pro-zebra-table">
                   <thead>
@@ -925,8 +937,8 @@
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td>{{ $tp('媒体面接入协议') }}</td><td>{{ videoIntegration?.mediaProtocol || product.protocolType }}</td></tr>
-                    <tr><td>{{ $tp('已启用视频 Trait') }}</td><td>{{ selectedTraits.filter(t => t === 'video_stream' || t === 'ptz_control').join(', ') || '-' }}</td></tr>
+                    <tr><td>{{ $tp('接入协议') }}</td><td>{{ $tp(formatProtocol(videoIntegration?.mediaProtocol || product.protocolType)) }}</td></tr>
+                    <tr><td>{{ $tp('已开通视频能力') }}</td><td>{{ selectedTraits.filter(t => t === 'video_stream' || t === 'ptz_control').map(t => $tp(formatTraitLabel(t))).join('、') || '-' }}</td></tr>
                     <tr><td>{{ $tp('媒体服务器') }}</td><td>WVP + ZLMediaKit</td></tr>
                   </tbody>
                 </table>
@@ -948,7 +960,7 @@
                     :class="{ 'is-active': avToSubTab === 'nvr' }"
                     @click="avToSubTab = 'nvr'"
                   >
-                    NVR / Cloud Storage
+                    {{ $tp('录像存储') }}
                   </button>
                   <button
                     type="button"
@@ -1256,11 +1268,11 @@
         <el-table-column type="index" :label="$tp('序号')" width="68" />
         <el-table-column prop="taskId" :label="$tp('任务ID')" width="150" show-overflow-tooltip />
         <el-table-column prop="deviceId" :label="$tp('设备ID')" width="140" show-overflow-tooltip />
-        <el-table-column prop="commandMessageId" label="MessageId" width="160" show-overflow-tooltip />
+        <el-table-column prop="commandMessageId" :label="$tp('指令流水号')" width="160" show-overflow-tooltip />
         <el-table-column prop="status" :label="$tp('状态')" width="100">
           <template #default="{ row }">
             <span class="pro-status-pill" :class="row.status === 'DISPATCHED' || row.status === 'SUCCESS' ? 'is-green' : (row.status === 'FAILED' ? 'is-red' : 'is-amber')">
-              {{ row.status }}
+              {{ $tp(formatDispatchStatus(row.status)) }}
             </span>
           </template>
         </el-table-column>
@@ -1395,6 +1407,21 @@ import {
   simulateIotFeed,
   updateIotProduct
 } from '@/api/proIot'
+import {
+  PROTOCOL_OPTIONS,
+  extractRouteTarget,
+  formatCallType,
+  formatCodecDirection,
+  formatCodecType,
+  formatCondition,
+  formatCycleType,
+  formatDataType,
+  formatAccessMode,
+  formatDispatchStatus,
+  formatProtocol,
+  formatTraitLabel,
+  normalizeProtocolValue
+} from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelEditor' })
@@ -1408,7 +1435,7 @@ const editorTabs = [
   { key: 'tsl', label: '创建主表' },
   { key: 'shadow', label: '创建状态表' },
   { key: 'control', label: '控制面板' },
-  { key: 'biz', label: '业务流转' }
+  { key: 'biz', label: '业务' }
 ]
 
 const bizChannelOptions = [
@@ -1454,7 +1481,7 @@ const avStage = ref('from')
 const recordFromSubTab = ref('codec')
 const toSubTab = ref('triggers')
 const avToSubTab = ref('cascade')
-const selectedProtocol = ref('mqtt_v3')
+const selectedProtocol = ref('mqtt')
 
 const product = ref({})
 const coverImages = ref([])
@@ -1593,8 +1620,7 @@ const activeProtocolGroups = computed(() => {
     {
       groupName: '标准协议',
       items: [
-        { key: 'mqtt_v3', label: 'VLS MQTT v3.0' },
-        { key: 'mqtt_v2', label: 'VLS MQTT v2.2' },
+        { key: 'mqtt', label: 'MQTT 协议' },
         { key: 'mb_rtu', label: 'Modbus RTU' },
         { key: 'mb_tcp', label: 'Modbus TCP' },
         { key: 'coap', label: 'CoAP 协议' }
@@ -1604,7 +1630,7 @@ const activeProtocolGroups = computed(() => {
       groupName: '自定义协议',
       items: [
         { key: 'tcp', label: 'TCP 协议' },
-        { key: 'http', label: 'HTTP JSON 协议' },
+        { key: 'http', label: 'HTTP 协议' },
         { key: 'udp', label: 'UDP 协议' },
         { key: 'tcp_json', label: 'TCP JSON 协议' }
       ]
@@ -1615,7 +1641,7 @@ const activeProtocolGroups = computed(() => {
 const defaultSchemaViews = [
   { key: 'detail', title: '设备详情总览', sub: '实时属性与基本信息' },
   { key: 'telemetry', title: '实时遥测曲线', sub: '时序采样趋势图' },
-  { key: 'shadow', title: '影子状态监控', sub: 'Reported vs Desired' }
+  { key: 'shadow', title: '影子状态监控', sub: '上报与期望值对比' }
 ]
 
 const secondarySchemaViews = computed(() => {
@@ -1624,7 +1650,7 @@ const secondarySchemaViews = computed(() => {
     { key: 'alarms', title: '告警触发视图', sub: '阈值触发器与记录', tab: 'biz', subTab: 'triggers' }
   ]
   if (selectedTraits.value.includes('video_stream') || selectedTraits.value.includes('ptz_control')) {
-    list.push({ key: 'av', title: '音视频与云台视图', sub: 'WVP 媒体流与 PTZ', tab: 'biz', channel: 'av' })
+    list.push({ key: 'av', title: '音视频与云台视图', sub: '实时视频与云台控制', tab: 'biz', channel: 'av' })
   }
   return list
 })
@@ -1659,7 +1685,7 @@ function selectBizDevice(deviceId) {
 
 function switchBizChannel(ch) {
   bizChannel.value = ch
-  selectedProtocol.value = ch === 'file' ? 'oss_signed' : (ch === 'av' ? 'av_vlstream' : 'mqtt_v3')
+  selectedProtocol.value = ch === 'file' ? 'oss_signed' : (ch === 'av' ? 'av_vlstream' : 'mqtt')
 }
 
 function selectStage(stage) {
@@ -1798,6 +1824,7 @@ async function loadAll() {
     ])
     if (tslRes.status === 'fulfilled' && tslRes.value?.data) {
       product.value = tslRes.value.data.product || {}
+      product.value.protocolType = normalizeProtocolValue(product.value.protocolType)
       try {
         const parsed = JSON.parse(product.value.coverImagesJson || '[]')
         coverImages.value = Array.isArray(parsed) ? parsed.slice(0, 5) : []

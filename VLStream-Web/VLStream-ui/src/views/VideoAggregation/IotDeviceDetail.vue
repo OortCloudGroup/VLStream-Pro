@@ -1,12 +1,14 @@
 <template>
-  <div v-loading="loading" class="iot-detail-page">
-    <div class="detail-header">
+  <div v-loading="loading" class="pro-page">
+    <div class="pro-surface detail-header">
       <div class="header-left">
         <el-button link @click="router.push('/device-models')">← {{ $tp('设备模型') }}</el-button>
         <h2>{{ device.deviceName || deviceId }}</h2>
-        <el-tag size="small" :type="device.onlineStatus === 'ONLINE' ? 'success' : 'info'">{{ device.onlineStatus }}</el-tag>
-        <el-tag size="small" effect="plain">{{ device.nodeType }}</el-tag>
-        <span class="meta-text">{{ device.productKey }} · v{{ device.modelVersion || 1 }}</span>
+        <span class="pro-status-pill" :class="device.onlineStatus === 'ONLINE' ? 'is-green' : 'is-gray'">
+          {{ $tp(formatOnlineStatus(device.onlineStatus)) }}
+        </span>
+        <span class="pro-status-pill is-blue">{{ $tp(formatNodeType(device.nodeType)) }}</span>
+        <span class="meta-text" :title="device.productKey">v{{ device.modelVersion || 1 }}</span>
       </div>
       <div class="header-right">
         <span v-if="device.parentGatewayDeviceId" class="meta-text">
@@ -15,29 +17,29 @@
             {{ device.parentGatewayDeviceId }}
           </el-button>
         </span>
-        <el-button size="small" @click="loadAll">{{ $tp('刷新状态') }}</el-button>
+        <el-button class="pro-btn-soft" size="small" @click="loadAll">{{ $tp('刷新状态') }}</el-button>
       </div>
     </div>
 
-    <!-- Video & PTZ Trait Panel (automatically shown when product mounts video_stream or ptz_control) -->
-    <div v-if="hasVideoTrait || hasPtzTrait" class="panel-card video-trait-card">
+    <!-- Video & PTZ Panel -->
+    <div v-if="hasVideoTrait || hasPtzTrait" class="pro-surface">
       <div class="card-header">
-        <h3>{{ $tp('媒体面视频与云台控制 (Video & PTZ Trait)') }}</h3>
-        <span class="meta-text">{{ $tp('音视频流走 WVP / ZLMediaKit 独立媒体面，物模型仅同步通道状态与信令') }}</span>
+        <div class="pro-section-title">{{ $tp('实时视频与云台控制') }}</div>
+        <span class="meta-text">{{ $tp('音视频流经媒体服务实时传输，平台控制云台方向与通道状态') }}</span>
       </div>
       <div class="video-trait-grid">
         <div class="video-box">
           <VlsDevicePlayer v-if="wvpVideoRef" :device="wvpVideoRef" />
           <div v-else class="video-placeholder">
             <div>
-              <strong>{{ $tp('已挂载 video_stream Trait') }}</strong>
-              <p>{{ $tp('主码流') }}: {{ shadow.reported?.main_stream_url || $tp('待设备上报或 WVP 绑定') }}</p>
+              <strong>{{ $tp('已开通音视频流能力') }}</strong>
+              <p>{{ $tp('主码流') }}: {{ shadow.reported?.main_stream_url || $tp('待设备上报或视频接入绑定') }}</p>
               <p>{{ $tp('分辨率') }}: {{ shadow.reported?.resolution || '-' }} · {{ $tp('码率') }}: {{ shadow.reported?.bitrate_kbps || '-' }} kbps</p>
             </div>
           </div>
         </div>
         <div v-if="hasPtzTrait" class="ptz-box">
-          <h4>{{ $tp('云台控制 (ptz_control)') }}</h4>
+          <h4>{{ $tp('云台控制') }}</h4>
           <div class="ptz-pad">
             <el-button size="small" @click="invokePtz('UP')">▲</el-button>
             <div class="ptz-mid">
@@ -48,27 +50,29 @@
             <el-button size="small" @click="invokePtz('DOWN')">▼</el-button>
           </div>
           <div class="ptz-meta">
-            <span>Pan: {{ shadow.reported?.pan_angle ?? '-' }}°</span>
-            <span>Tilt: {{ shadow.reported?.tilt_angle ?? '-' }}°</span>
+            <span>{{ $tp('水平角') }}: {{ shadow.reported?.pan_angle ?? '-' }}°</span>
+            <span>{{ $tp('俯仰角') }}: {{ shadow.reported?.tilt_angle ?? '-' }}°</span>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Schema-Driven Properties & Shadow Desired Control -->
-    <div class="panel-card">
+    <!-- Schema-Driven Properties & Desired State Control -->
+    <div class="pro-surface">
       <div class="card-header">
-        <h3>{{ $tp('实时属性与设备影子 (Reported vs Desired)') }}</h3>
+        <div class="pro-section-title">{{ $tp('实时属性与状态控制') }}</div>
         <span class="meta-text">
-          Reported v{{ shadow.reportedVersion || 0 }} · Desired v{{ shadow.desiredVersion || 0 }}
-          <el-tag v-if="hasDelta" size="small" type="warning" style="margin-left: 8px">Delta {{ $tp('待同步') }}</el-tag>
+          {{ $tp('最新上报') }} v{{ shadow.reportedVersion || 0 }} · {{ $tp('期望下发') }} v{{ shadow.desiredVersion || 0 }}
+          <span v-if="hasDelta" class="pro-status-pill is-amber" style="margin-left: 8px">{{ $tp('待同步') }}</span>
         </span>
       </div>
       <div class="props-grid">
         <div v-for="prop in tsl.properties" :key="prop.identifier" class="prop-card">
           <div class="prop-head">
             <span class="prop-name">{{ prop.name }}</span>
-            <el-tag size="small" :type="prop.accessMode === 'rw' ? 'success' : 'info'">{{ prop.accessMode }}</el-tag>
+            <span class="pro-status-pill" :class="prop.accessMode === 'rw' ? 'is-green' : 'is-gray'">
+              {{ $tp(formatAccessMode(prop.accessMode)) }}
+            </span>
           </div>
           <div class="prop-value">
             {{ formatPropValue(prop) }}
@@ -83,26 +87,26 @@
             />
             <div v-else class="inline-set">
               <el-input v-model="desiredDraft[prop.identifier]" size="small" style="width: 110px" />
-              <el-button size="small" type="primary" plain @click="sendDesired(prop.identifier, desiredDraft[prop.identifier])">{{ $tp('下发') }}</el-button>
+              <el-button class="pro-btn-soft" size="small" @click="sendDesired(prop.identifier, desiredDraft[prop.identifier])">{{ $tp('下发') }}</el-button>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- Historical Telemetry SVG Chart -->
-    <div class="panel-card">
+    <!-- Historical Trend SVG Chart -->
+    <div class="pro-surface">
       <div class="card-header">
-        <h3>{{ $tp('历史遥测时序曲线 (IotTelemetryStore)') }}</h3>
+        <div class="pro-section-title">{{ $tp('历史数据趋势') }}</div>
         <el-select v-model="selectedMetric" size="small" style="width: 220px" @change="loadTelemetry">
-          <el-option v-for="p in numericProperties" :key="p.identifier" :label="`${p.name} (${p.identifier})`" :value="p.identifier" />
+          <el-option v-for="p in numericProperties" :key="p.identifier" :label="p.name" :value="p.identifier" />
         </el-select>
       </div>
       <div v-if="!telemetryPoints.length" class="empty-chart">{{ $tp('暂无该指标历史采样数据') }}</div>
       <div v-else class="chart-wrap">
         <svg viewBox="0 0 600 160" class="telemetry-svg">
-          <polyline fill="none" stroke="#1a53ff" stroke-width="2" :points="chartPolyline" />
-          <circle v-for="(pt, idx) in chartCoords" :key="idx" :cx="pt.x" :cy="pt.y" r="3" fill="#1a53ff" />
+          <polyline fill="none" stroke="#2468f2" stroke-width="2" :points="chartPolyline" />
+          <circle v-for="(pt, idx) in chartCoords" :key="idx" :cx="pt.x" :cy="pt.y" r="3" fill="#2468f2" />
         </svg>
         <div class="chart-axis">
           <span>{{ $tp('最小') }}: {{ chartBounds.min }}</span>
@@ -114,40 +118,53 @@
 
     <!-- Schema-Driven Service Control & Command Log -->
     <div class="two-col">
-      <div class="panel-card">
-        <div class="card-header"><h3>{{ $tp('控制面板 (TSL Services)') }}</h3></div>
+      <div class="pro-surface">
+        <div class="card-header"><div class="pro-section-title">{{ $tp('远程控制') }}</div></div>
         <div v-if="!tsl.services?.length" class="empty-chart">{{ $tp('该模型未定义控制服务') }}</div>
         <div v-else class="svc-list">
           <div v-for="svc in tsl.services" :key="svc.identifier" class="svc-item">
             <div>
               <strong>{{ svc.name }}</strong>
-              <div class="prop-id">{{ svc.identifier }} · {{ svc.callType }}</div>
+              <div class="prop-id">{{ $tp(formatCallType(svc.callType)) }}</div>
             </div>
-            <el-button type="primary" size="small" @click="invokeSimpleService(svc.identifier)">{{ $tp('执行') }}</el-button>
+            <el-button class="pro-btn-primary" size="small" @click="invokeSimpleService(svc.identifier)">{{ $tp('执行') }}</el-button>
           </div>
         </div>
       </div>
 
-      <div class="panel-card">
-        <div class="card-header"><h3>{{ $tp('最近指令下发追踪') }}</h3></div>
-        <el-table :data="commands" border size="small" max-height="240">
-          <el-table-column prop="identifier" :label="$tp('指令/属性')" width="140" />
-          <el-table-column prop="commandType" :label="$tp('类型')" width="130" />
-          <el-table-column prop="status" :label="$tp('状态')" width="100" />
-          <el-table-column prop="messageId" label="MessageId" show-overflow-tooltip />
+      <div class="pro-surface">
+        <div class="card-header"><div class="pro-section-title">{{ $tp('最近指令下发追踪') }}</div></div>
+        <el-table :data="commands" class="pro-table" max-height="260">
+          <el-table-column prop="identifier" :label="$tp('指令/属性')" min-width="120" />
+          <el-table-column :label="$tp('类型')" width="110">
+            <template #default="{ row }">{{ $tp(formatCommandType(row.commandType)) }}</template>
+          </el-table-column>
+          <el-table-column :label="$tp('状态')" width="105">
+            <template #default="{ row }">
+              <span class="pro-status-pill" :class="row.status === 'FAILED' ? 'is-red' : 'is-green'">
+                {{ $tp(formatDispatchStatus(row.status)) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="messageId" :label="$tp('指令流水号')" show-overflow-tooltip />
         </el-table>
       </div>
     </div>
 
     <!-- Gateway Sub-Devices Panel -->
-    <div v-if="device.nodeType === 'GATEWAY'" class="panel-card">
-      <div class="card-header"><h3>{{ $tp('网关下挂子设备拓扑') }}</h3></div>
-      <el-table :data="subDevices" border size="small">
+    <div v-if="device.nodeType === 'GATEWAY'" class="pro-surface">
+      <div class="card-header"><div class="pro-section-title">{{ $tp('网关下挂子设备拓扑') }}</div></div>
+      <el-table :data="subDevices" class="pro-table">
         <el-table-column prop="deviceName" :label="$tp('子设备名称')" />
-        <el-table-column prop="deviceId" :label="$tp('子设备ID')" />
-        <el-table-column prop="productKey" label="ProductKey" />
-        <el-table-column prop="onlineStatus" :label="$tp('在线状态')" width="110" />
-        <el-table-column :label="$tp('操作')" width="100">
+        <el-table-column prop="deviceId" :label="$tp('子设备编号')" />
+        <el-table-column :label="$tp('在线状态')" width="110">
+          <template #default="{ row }">
+            <span class="pro-status-pill" :class="row.onlineStatus === 'ONLINE' ? 'is-green' : 'is-gray'">
+              {{ $tp(formatOnlineStatus(row.onlineStatus)) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$tp('操作')" width="100" align="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="router.push(`/iot-devices/${encodeURIComponent(row.deviceId)}`)">{{ $tp('进入详情') }}</el-button>
           </template>
@@ -158,6 +175,7 @@
 </template>
 
 <script setup>
+import '@/assets/style/pro-design.scss'
 import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -171,6 +189,14 @@ import {
   invokeIotDeviceService,
   setIotDeviceDesired
 } from '@/api/proIot'
+import {
+  formatAccessMode,
+  formatCallType,
+  formatCommandType,
+  formatDispatchStatus,
+  formatNodeType,
+  formatOnlineStatus
+} from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'IotDeviceDetailView' })

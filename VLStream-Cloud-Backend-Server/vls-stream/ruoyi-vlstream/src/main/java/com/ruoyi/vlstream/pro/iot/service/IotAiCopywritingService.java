@@ -33,9 +33,10 @@ public class IotAiCopywritingService {
         LlmProvider provider = llmSystemProviderService.requireAuthorized();
 
         String systemPrompt = "你是工业物联网与智能视频接入平台的 AIoT 设备建模专家。"
-                + "请根据用户提供的设备模型名称、节点类型、接入协议、能力积木以及草稿关键词，"
+                + "请根据用户提供的设备模型名称、节点类型、接入协议、能力特点以及草稿关键词，"
                 + "生成一段专业、精炼、可读性强的中文设备模型简介。"
                 + "要求：只输出纯文本正文，不要包含 Markdown 标记、项目符号、标题前缀或首尾引号，"
+                + "不要在正文中出现任何英文代码标识（如 VLS_MQTT_V3、basic_hardware），全部使用自然流畅的中文产品表述，"
                 + "长度严格控制在 " + maxLength + " 个中文字符以内。";
 
         StringBuilder userInput = new StringBuilder();
@@ -43,10 +44,10 @@ public class IotAiCopywritingService {
         userInput.append("模型名称：").append(request.getName().trim()).append('\n');
         userInput.append("节点类型：").append(resolveNodeTypeLabel(request.getNodeType())).append('\n');
         if (StringUtils.isNotBlank(request.getProtocolType())) {
-            userInput.append("接入协议：").append(request.getProtocolType().trim()).append('\n');
+            userInput.append("接入协议：").append(resolveProtocolLabel(request.getProtocolType())).append('\n');
         }
         if (request.getTraitCodes() != null && !request.getTraitCodes().isEmpty()) {
-            userInput.append("挂载能力积木：").append(StringUtils.join(request.getTraitCodes(), "、")).append('\n');
+            userInput.append("核心能力：").append(resolveTraitLabels(request.getTraitCodes())).append('\n');
         }
         if (StringUtils.isNotBlank(request.getExistingText())) {
             userInput.append("现有草稿或关键词（请在此基础上润色扩写）：").append(request.getExistingText().trim()).append('\n');
@@ -98,6 +99,31 @@ public class IotAiCopywritingService {
             return "设备模型元件详情简介";
         }
         return "新建设备模型描述";
+    }
+
+    private static String resolveProtocolLabel(String protocol) {
+        String p = StringUtils.trimToEmpty(protocol).toUpperCase();
+        if ("VLS_MQTT_V3".equals(p) || "VLS_MQTT_V2".equals(p)) return "VLStream MQTT 协议";
+        if ("GB28181".equals(p)) return "GB/T 28181 国标视频协议";
+        if ("HTTP_JSON".equals(p)) return "HTTP 协议";
+        if ("TCP_RAW".equals(p)) return "TCP 协议";
+        return StringUtils.trimToEmpty(protocol);
+    }
+
+    private static String resolveTraitLabels(List<String> traitCodes) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < traitCodes.size(); i++) {
+            if (i > 0) sb.append("、");
+            String code = StringUtils.trimToEmpty(traitCodes.get(i));
+            if ("basic_hardware".equals(code)) sb.append("基础硬件监测");
+            else if ("video_stream".equals(code)) sb.append("音视频流媒体");
+            else if ("ptz_control".equals(code)) sb.append("云台控制");
+            else if ("recording".equals(code)) sb.append("录像存储");
+            else if ("edge_ai".equals(code)) sb.append("端侧 AI 视觉分析");
+            else if ("ota".equals(code)) sb.append("远程升级");
+            else sb.append(code);
+        }
+        return sb.toString();
     }
 
     @Data

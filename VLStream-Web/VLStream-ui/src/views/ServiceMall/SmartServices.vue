@@ -41,7 +41,7 @@
           <div class="smart-card-foot">
             <span v-if="item.subscribed" class="foot-status is-blue">{{ $tp('已开通') }}</span>
             <span v-else-if="item.sku.trialDays > 0" class="foot-status is-green">
-              {{ $tp('免费试用') }} ({{ item.sku.trialDays }}d)
+              {{ $tp('免费试用') }} {{ item.sku.trialDays }} {{ $tp('天') }}
             </span>
             <span v-else class="foot-status is-muted">{{ $tp('未开通') }}</span>
 
@@ -107,8 +107,8 @@
         <el-form-item :label="$tp('服务名称')">
           <strong>{{ subscribeDialog.sku.name }}</strong>
         </el-form-item>
-        <el-form-item :label="$tp('路由方式')">
-          <span class="pro-status-pill is-blue">{{ subscribeDialog.sku.routeMode }}</span>
+        <el-form-item :label="$tp('运行方式')">
+          <span class="pro-status-pill is-blue">{{ $tp(formatSmartRouteMode(subscribeDialog.sku.routeMode)) }}</span>
         </el-form-item>
         <el-form-item :label="$tp('开通方式')">
           <el-radio-group v-model="subscribeDialog.grantMode">
@@ -161,8 +161,16 @@
       <div class="pro-section-title" style="margin-bottom: 12px">{{ $tp('已绑定设备清单') }}</div>
       <el-table :data="bindDrawer.bindings" class="pro-table">
         <el-table-column prop="deviceName" :label="$tp('设备名称')" />
-        <el-table-column prop="routeMode" :label="$tp('执行引擎')" width="110" />
-        <el-table-column prop="dispatchStatus" :label="$tp('下发状态')" width="110" />
+        <el-table-column :label="$tp('执行引擎')" width="130">
+          <template #default="{ row }">{{ $tp(formatSmartRouteMode(row.routeMode)) }}</template>
+        </el-table-column>
+        <el-table-column :label="$tp('下发状态')" width="110">
+          <template #default="{ row }">
+            <span class="pro-status-pill" :class="row.dispatchStatus === 'FAILED' ? 'is-red' : 'is-green'">
+              {{ $tp(formatDispatchStatus(row.dispatchStatus)) }}
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column :label="$tp('操作')" width="80" align="right">
           <template #default="{ row }">
             <el-button link type="danger" size="small" @click="handleUnbind(row.id)">{{ $tp('解绑') }}</el-button>
@@ -186,6 +194,7 @@ import {
   unbindSmartServiceDevice
 } from '@/api/proMall'
 import { getVlsDeviceCatalog } from '@/api/vlsDeviceCatalog'
+import { formatDispatchStatus, formatSmartRouteMode } from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'ServiceMallSmartServices' })

@@ -90,8 +90,10 @@ class IotAiCopywritingServiceTest {
 
         String prompt = userPromptCaptor.getValue();
         assertTrue(prompt.contains("园区 AI 枪机"));
-        assertTrue(prompt.contains("VLS_MQTT_V3"));
-        assertTrue(prompt.contains("video_stream"));
+        assertTrue(prompt.contains("VLStream MQTT 协议"));
+        assertTrue(prompt.contains("音视频流媒体"));
+        assertFalse(prompt.contains("VLS_MQTT_V3"));
+        assertFalse(prompt.contains("video_stream"));
         assertTrue(prompt.contains("高清监控"));
     }
 }

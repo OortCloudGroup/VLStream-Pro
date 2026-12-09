@@ -91,8 +91,8 @@
                   {{ row.product.publishedVersion > 0 ? `v${row.product.publishedVersion}` : $tp('草稿') }}
                 </span>
               </div>
-              <span class="pro-sub-text">
-                {{ row.product.productKey }} · {{ $tp(nodeTypeLabel(row.product.nodeType)) }} · {{ row.product.protocolType }}
+              <span class="pro-sub-text" :title="row.product.productKey">
+                {{ $tp(formatNodeType(row.product.nodeType)) }} · {{ $tp(formatProtocol(row.product.protocolType)) }}
               </span>
             </div>
           </template>
@@ -195,9 +195,9 @@
           @click="createDialog.showAdvanced = !createDialog.showAdvanced"
         >
           <el-icon><component :is="createDialog.showAdvanced ? ArrowDown : ArrowRight" /></el-icon>
-          <span>{{ $tp('高级配置') }}</span>
+          <span>{{ $tp('更多配置') }}</span>
           <span class="pro-advanced-summary">
-            ({{ $tp(nodeTypeLabel(createDialog.form.nodeType)) }} · {{ createDialog.form.protocolType }} · {{ createDialog.selectedTraits.length }} {{ $tp('项能力积木') }})
+            ({{ $tp(formatNodeType(createDialog.form.nodeType)) }} · {{ $tp(formatProtocol(createDialog.form.protocolType)) }} · {{ createDialog.selectedTraits.length }} {{ $tp('项预置能力') }})
           </span>
         </button>
 
@@ -211,15 +211,15 @@
           </el-form-item>
           <el-form-item :label="$tp('接入协议')">
             <el-select v-model="createDialog.form.protocolType" style="width: 100%">
-              <el-option label="VLS MQTT v3.0" value="VLS_MQTT_V3" />
-              <el-option label="VLS MQTT v2.2" value="VLS_MQTT_V2" />
-              <el-option label="GB/T 28181" value="GB28181" />
-              <el-option label="RTSP" value="RTSP" />
-              <el-option label="HTTP JSON" value="HTTP_JSON" />
-              <el-option label="TCP RAW" value="TCP_RAW" />
+              <el-option
+                v-for="opt in PROTOCOL_OPTIONS"
+                :key="opt.value"
+                :label="$tp(opt.label)"
+                :value="opt.value"
+              />
             </el-select>
           </el-form-item>
-          <el-form-item :label="$tp('挂载能力积木')">
+          <el-form-item :label="$tp('预置能力模板')">
             <el-checkbox-group v-model="createDialog.selectedTraits">
               <el-checkbox v-for="t in traitOptions" :key="t.traitCode" :value="t.traitCode">
                 {{ t.name }}
@@ -245,9 +245,11 @@
       <el-table v-loading="templateDialog.loading" :data="templateDialog.items" class="pro-table">
         <el-table-column prop="name" :label="$tp('模板名称')" min-width="180" />
         <el-table-column prop="nodeType" :label="$tp('节点类型')" width="120">
-          <template #default="{ row }">{{ $tp(nodeTypeLabel(row.nodeType)) }}</template>
+          <template #default="{ row }">{{ $tp(formatNodeType(row.nodeType)) }}</template>
         </el-table-column>
-        <el-table-column prop="protocolType" :label="$tp('接入协议')" width="130" />
+        <el-table-column prop="protocolType" :label="$tp('接入协议')" width="140">
+          <template #default="{ row }">{{ $tp(formatProtocol(row.protocolType)) }}</template>
+        </el-table-column>
         <el-table-column prop="description" :label="$tp('说明')" show-overflow-tooltip />
         <el-table-column :label="$tp('操作')" width="140" align="right">
           <template #default="{ row }">
@@ -282,11 +284,11 @@
 
       <el-table v-loading="deviceDrawer.loading" :data="deviceDrawer.devices" class="pro-table">
         <el-table-column prop="deviceName" :label="$tp('设备名称')" min-width="150" />
-        <el-table-column prop="deviceId" label="deviceId" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="deviceId" :label="$tp('设备编号')" min-width="160" show-overflow-tooltip />
         <el-table-column prop="onlineStatus" :label="$tp('在线状态')" width="110">
           <template #default="{ row }">
             <span class="pro-status-pill" :class="row.onlineStatus === 'ONLINE' ? 'is-green' : 'is-gray'">
-              {{ row.onlineStatus || 'OFFLINE' }}
+              {{ $tp(formatOnlineStatus(row.onlineStatus)) }}
             </span>
           </template>
         </el-table-column>
@@ -378,6 +380,12 @@ import {
   registerIotDevice,
   saveIotProductAsTemplate
 } from '@/api/proIot'
+import {
+  PROTOCOL_OPTIONS,
+  formatNodeType,
+  formatOnlineStatus,
+  formatProtocol
+} from '@/utils/proLabels'
 import { translatePhrase as tp } from '@/i18n'
 
 defineOptions({ name: 'DeviceModelsCatalog' })
@@ -453,10 +461,6 @@ const deviceDrawer = reactive({
     address: ''
   }
 })
-
-function nodeTypeLabel(type) {
-  return { DIRECT: '直连设备', GATEWAY: '网关设备', SUB_DEVICE: '子设备' }[type] || type
-}
 
 function formatTime(val) {
   return val ? String(val).replace('T', ' ').slice(0, 16) : '-'
