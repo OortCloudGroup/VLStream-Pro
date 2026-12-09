@@ -1,0 +1,434 @@
+<template>
+  <div class="pro-page">
+    <!-- 3 MasterGo KPI Cards -->
+    <div class="pro-kpi-grid cols-3">
+      <div class="pro-kpi-card">
+        <div class="pro-kpi-badge tone-blue"><el-icon><Postcard /></el-icon></div>
+        <div>
+          <div class="pro-kpi-label">{{ $tp('在用 SIM 卡') }}</div>
+          <div class="pro-kpi-value-row">
+            <span class="pro-kpi-value">{{ summary.activeSimCount }}</span>
+            <span class="pro-kpi-unit">{{ $tp('张') }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="pro-kpi-card">
+        <div class="pro-kpi-badge tone-green"><el-icon><Odometer /></el-icon></div>
+        <div>
+          <div class="pro-kpi-label">{{ $tp('本月剩余流量') }}</div>
+          <div class="pro-kpi-value-row">
+            <span class="pro-kpi-value">{{ formatMbToGb(summary.remainingTotalMb) }}</span>
+            <span class="pro-kpi-unit">GB</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="pro-kpi-card">
+        <div class="pro-kpi-badge tone-amber"><el-icon><Warning /></el-icon></div>
+        <div>
+          <div class="pro-kpi-label">{{ $tp('即将耗尽 / 到期') }}</div>
+          <div class="pro-kpi-value-row">
+            <span class="pro-kpi-value">{{ summary.expiringOrNearLimitCount }}</span>
+            <span class="pro-kpi-unit">{{ $tp('张卡') }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pro-surface">
+      <DeviceClassificationLayout
+        protocol-type="VLSTREAM"
+        :show-assignment="false"
+        readonly
+        @filter-change="onTreeFilterChange"
+      >
+        <div class="pro-toolbar">
+          <div class="pro-toolbar-left">
+            <el-button class="pro-btn-primary" @click="addDialog.visible = true">
+              <el-icon><Plus /></el-icon>
+              <span>{{ $tp('新增 SIM 卡') }}</span>
+            </el-button>
+            <el-button class="pro-btn-soft" @click="importDialog.visible = true">
+              {{ $tp('批量导入 CSV') }}
+            </el-button>
+            <el-select
+              v-model="statusFilter"
+              clearable
+              :placeholder="$tp('状态筛选')"
+              style="width: 140px"
+              @change="handleFilterChange"
+            >
+              <el-option :label="$tp('使用中')" value="ACTIVE" />
+              <el-option :label="$tp('即将耗尽')" value="NEAR_LIMIT" />
+              <el-option :label="$tp('已耗尽')" value="EXHAUSTED" />
+              <el-option :label="$tp('已停用')" value="SUSPENDED" />
+            </el-select>
+          </div>
+
+          <div class="pro-toolbar-right">
+            <el-input
+              v-model="keyword"
+              class="pro-search-pill"
+              clearable
+              :placeholder="$tp('搜索 ICCID / 设备名称')"
+              @keyup.enter="handleFilterChange"
+              @clear="handleFilterChange"
+            >
+              <template #prefix><el-icon><Search /></el-icon></template>
+            </el-input>
+            <el-button class="pro-icon-btn" :title="$tp('刷新')" @click="loadAll">
+              <el-icon><RefreshRight /></el-icon>
+            </el-button>
+          </div>
+        </div>
+
+        <el-table v-loading="loading" :data="pagedCards" class="pro-table">
+          <el-table-column type="selection" width="46" />
+          <el-table-column type="index" :label="$tp('序号')" width="68" :index="rowIndex" />
+          <el-table-column :label="$tp('设备')" min-width="200">
+            <template #default="{ row }">
+              <div class="device-row-cell">
+                <div class="pro-circular-icon">
+                  <el-icon :size="16"><VideoCamera /></el-icon>
+                </div>
+                <div class="pro-two-line">
+                  <span class="pro-primary-text">{{ row.card.deviceName || $tp('未绑定设备') }}</span>
+                  <span class="pro-sub-text">{{ row.card.deviceId || '-' }}</span>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('SIM 卡号')" min-width="180">
+            <template #default="{ row }">{{ row.card.iccid }}</template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('运营商')" width="120">
+            <template #default="{ row }">
+              <span>
+                <span class="pro-carrier-dot" />
+                {{ row.card.carrier }}
+              </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('套餐类型')" min-width="150">
+            <template #default="{ row }">
+              <div class="pro-two-line">
+                <span class="pro-primary-text">{{ row.card.planLabel }}</span>
+                <span class="pro-sub-text">{{ formatMbToGb(row.card.monthlyQuotaMb) }} GB</span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('本月流量')" min-width="200">
+            <template #default="{ row }">
+              <div class="pro-progress-wrap">
+                <div class="pro-progress-head">
+                  <span>{{ formatMbToGb(row.card.usedMb) }} GB</span>
+                  <span>{{ row.usagePercent }}%</span>
+                </div>
+                <div class="pro-progress-track">
+                  <div
+                    class="pro-progress-fill"
+                    :class="row.usagePercent >= 90 ? 'is-red' : (row.usagePercent >= 75 ? 'is-amber' : '')"
+                    :style="{ width: `${Math.min(100, Number(row.usagePercent || 0))}%` }"
+                  />
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('状态')" width="105">
+            <template #default="{ row }">
+              <span class="pro-status-pill" :class="statusPillClass(row.card.status)">
+                {{ $tp(statusLabel(row.card.status)) }}
+              </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('到期时间')" width="120">
+            <template #default="{ row }">{{ formatDate(row.card.expiresAt) }}</template>
+          </el-table-column>
+
+          <el-table-column :label="$tp('操作')" width="160" align="right" fixed="right">
+            <template #default="{ row }">
+              <div class="pro-row-actions">
+                <el-button link type="primary" size="small" @click="handleSync(row.card.id)">
+                  {{ $tp('同步用量') }}
+                </el-button>
+                <el-button
+                  v-if="row.card.status !== 'SUSPENDED'"
+                  link
+                  type="danger"
+                  size="small"
+                  @click="handleToggle(row.card.id, 'SUSPENDED')"
+                >
+                  {{ $tp('停用') }}
+                </el-button>
+                <el-button
+                  v-else
+                  link
+                  type="success"
+                  size="small"
+                  @click="handleToggle(row.card.id, 'ACTIVE')"
+                >
+                  {{ $tp('启用') }}
+                </el-button>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="pro-pagination">
+          <span class="pro-pagination-total">{{ $tp('共') }} {{ cards.length }} {{ $tp('条') }}</span>
+          <el-pagination
+            v-model:current-page="currentPage"
+            v-model:page-size="pageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="cards.length"
+            background
+            layout="prev, pager, next, sizes"
+          />
+        </div>
+      </DeviceClassificationLayout>
+    </div>
+
+    <el-dialog
+      v-model="addDialog.visible"
+      :title="$tp('手动录入物联网卡')"
+      width="500px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <el-form label-width="115px">
+        <el-form-item label="ICCID" required>
+          <el-input v-model="addDialog.form.iccid" placeholder="8986040210245600001" />
+        </el-form-item>
+        <el-form-item :label="$tp('运营商')">
+          <el-select v-model="addDialog.form.carrier" style="width: 100%">
+            <el-option :label="$tp('中国移动')" value="中国移动" />
+            <el-option :label="$tp('中国联通')" value="中国联通" />
+            <el-option :label="$tp('中国电信')" value="中国电信" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$tp('月配额 (MB)')">
+          <el-input-number v-model="addDialog.form.monthlyQuotaMb" :min="1024" :step="10240" />
+        </el-form-item>
+        <el-form-item :label="$tp('已用流量 (MB)')">
+          <el-input-number v-model="addDialog.form.usedMb" :min="0" :step="1024" />
+        </el-form-item>
+        <el-form-item :label="$tp('绑定设备ID')">
+          <el-input v-model="addDialog.form.deviceId" />
+        </el-form-item>
+        <el-form-item :label="$tp('设备名称')">
+          <el-input v-model="addDialog.form.deviceName" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="addDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="addDialog.saving" @click="submitAdd">{{ $tp('确定') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="importDialog.visible"
+      :title="$tp('批量导入 SIM 卡 (CSV)')"
+      width="540px"
+      class="pro-dialog"
+      append-to-body
+    >
+      <p class="csv-hint">{{ $tp('格式：iccid,carrier,monthlyQuotaMb,usedMb,deviceId,deviceName') }}</p>
+      <el-input
+        v-model="importDialog.csvContent"
+        type="textarea"
+        :rows="6"
+        placeholder="8986040210245600002,中国移动,51200,36864,cam-001,大门摄像机"
+      />
+      <template #footer>
+        <el-button class="pro-btn-cancel" @click="importDialog.visible = false">{{ $tp('取消') }}</el-button>
+        <el-button class="pro-btn-confirm" :loading="importDialog.saving" @click="submitImport">{{ $tp('开始导入') }}</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import '@/assets/style/pro-design.scss'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Odometer, Plus, Postcard, RefreshRight, Search, VideoCamera, Warning } from '@element-plus/icons-vue'
+import DeviceClassificationLayout from '@/components/DeviceClassificationLayout/index.vue'
+import {
+  createTrafficCard,
+  getTrafficCards,
+  getTrafficSummary,
+  importTrafficCardsCsv,
+  syncTrafficCard,
+  updateTrafficCardStatus
+} from '@/api/proMall'
+import { translatePhrase as tp } from '@/i18n'
+
+defineOptions({ name: 'ServiceMallTrafficPlan' })
+
+const loading = ref(false)
+const keyword = ref('')
+const statusFilter = ref('')
+const regionFilter = ref('')
+const cards = ref([])
+const currentPage = ref(1)
+const pageSize = ref(10)
+
+const summary = ref({
+  activeSimCount: 0,
+  remainingTotalMb: 0,
+  expiringOrNearLimitCount: 0
+})
+
+const addDialog = reactive({
+  visible: false,
+  saving: false,
+  form: {
+    iccid: '',
+    carrier: '中国移动',
+    monthlyQuotaMb: 51200,
+    usedMb: 0,
+    deviceId: '',
+    deviceName: ''
+  }
+})
+
+const importDialog = reactive({
+  visible: false,
+  saving: false,
+  csvContent: ''
+})
+
+const pagedCards = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value
+  return cards.value.slice(start, start + pageSize.value)
+})
+
+function rowIndex(idx) {
+  return (currentPage.value - 1) * pageSize.value + idx + 1
+}
+
+function formatMbToGb(mb) {
+  return (Number(mb || 0) / 1024).toFixed(1)
+}
+
+function formatDate(val) {
+  return val ? String(val).slice(0, 10) : '-'
+}
+
+function statusLabel(status) {
+  return {
+    ACTIVE: '使用中',
+    NEAR_LIMIT: '即将耗尽',
+    EXHAUSTED: '已耗尽',
+    SUSPENDED: '已停用',
+    EXPIRED: '已过期'
+  }[status] || status
+}
+
+function statusPillClass(status) {
+  return {
+    ACTIVE: 'is-green',
+    NEAR_LIMIT: 'is-amber',
+    EXHAUSTED: 'is-red',
+    SUSPENDED: 'is-gray',
+    EXPIRED: 'is-red'
+  }[status] || 'is-gray'
+}
+
+function onTreeFilterChange(filter) {
+  regionFilter.value = filter?.categoryName && filter.categoryName !== '全部' ? filter.categoryName : ''
+  handleFilterChange()
+}
+
+function handleFilterChange() {
+  currentPage.value = 1
+  void loadCards()
+}
+
+async function loadSummary() {
+  const res = await getTrafficSummary()
+  if (res?.data) summary.value = { ...summary.value, ...res.data }
+}
+
+async function loadCards() {
+  loading.value = true
+  try {
+    const res = await getTrafficCards({
+      keyword: keyword.value || undefined,
+      region: regionFilter.value || undefined,
+      status: statusFilter.value || undefined
+    })
+    cards.value = Array.isArray(res?.data) ? res.data : []
+    const maxPage = Math.max(1, Math.ceil(cards.value.length / pageSize.value))
+    if (currentPage.value > maxPage) currentPage.value = maxPage
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadAll() {
+  await Promise.allSettled([loadSummary(), loadCards()])
+}
+
+async function submitAdd() {
+  addDialog.saving = true
+  try {
+    await createTrafficCard(addDialog.form)
+    ElMessage.success(tp('SIM 卡录入成功'))
+    addDialog.visible = false
+    await loadAll()
+  } finally {
+    addDialog.saving = false
+  }
+}
+
+async function submitImport() {
+  importDialog.saving = true
+  try {
+    const res = await importTrafficCardsCsv(importDialog.csvContent)
+    const d = res?.data || {}
+    ElMessage.success(`${tp('导入完成')}：${d.importedCount || 0} / ${tp('跳过')} ${d.skippedCount || 0}`)
+    importDialog.visible = false
+    await loadAll()
+  } finally {
+    importDialog.saving = false
+  }
+}
+
+async function handleSync(id) {
+  await syncTrafficCard(id)
+  ElMessage.success(tp('流量用量已同步'))
+  await loadAll()
+}
+
+async function handleToggle(id, status) {
+  await updateTrafficCardStatus(id, status)
+  ElMessage.success(tp('SIM 卡状态已更新'))
+  await loadAll()
+}
+
+onMounted(() => {
+  void loadAll()
+})
+</script>
+
+<style scoped>
+.device-row-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.csv-hint {
+  font-size: 12px;
+  color: #64748b;
+  margin: 0 0 10px;
+}
+</style>

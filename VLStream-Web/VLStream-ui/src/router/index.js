@@ -41,6 +41,42 @@ const routes = [
         meta: { title: '工作台', icon: '工作台' }
       },
       {
+        path: '/service-mall/cloud-storage',
+        name: 'ServiceMallCloudStorage',
+        component: () => import('@/views/ServiceMall/CloudStorage.vue'),
+        meta: { title: '云存储', parentMenu: 'workspace' }
+      },
+      {
+        path: '/service-mall/traffic-plan',
+        name: 'ServiceMallTrafficPlan',
+        component: () => import('@/views/ServiceMall/TrafficPlan.vue'),
+        meta: { title: '流量套餐', parentMenu: 'workspace' }
+      },
+      {
+        path: '/service-mall/smart-services',
+        name: 'ServiceMallSmartServices',
+        component: () => import('@/views/ServiceMall/SmartServices.vue'),
+        meta: { title: '智能服务', parentMenu: 'workspace' }
+      },
+      {
+        path: '/device-models',
+        name: 'DeviceModels',
+        component: () => import('@/views/VideoAggregation/DeviceModels.vue'),
+        meta: { title: '设备模型', parentMenu: 'video-aggregation' }
+      },
+      {
+        path: '/device-models/:id/edit',
+        name: 'DeviceModelEditor',
+        component: () => import('@/views/VideoAggregation/DeviceModelEditor.vue'),
+        meta: { title: '编辑设备模型', hideInMenu: true, parentMenu: 'video-aggregation', parentPath: '/device-models' }
+      },
+      {
+        path: '/iot-devices/:deviceId',
+        name: 'IotDeviceDetail',
+        component: () => import('@/views/VideoAggregation/IotDeviceDetail.vue'),
+        meta: { title: '设备详情', hideInMenu: true, parentMenu: 'video-aggregation', parentPath: '/device-models' }
+      },
+      {
         path: '/video-square',
         name: 'VideoSquare',
         component: () => import('@/views/VideoAggregation/VideoSquareRefactored.vue'),

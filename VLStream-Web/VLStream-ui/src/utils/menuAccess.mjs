@@ -14,10 +14,16 @@ const existingPermissions = {
   '/active-safety/work-orders/completed': 'active-safety:workorder:completed',
   '/active-safety/work-orders/claimable': 'active-safety:workorder:claimable',
   '/active-safety/settings/secure': 'active-safety:settings:secure',
-  '/active-safety/settings/work-orders': 'active-safety:settings:workorder'
+  '/active-safety/settings/work-orders': 'active-safety:settings:workorder',
+  '/service-mall/cloud-storage': 'vls:mall:cloud-storage',
+  '/service-mall/traffic-plan': 'vls:mall:traffic',
+  '/service-mall/smart-services': 'vls:mall:smart-service',
+  '/device-models': 'vls:iot:product:list'
 }
 
 export const pagePaths = [
+  '/service-mall/cloud-storage', '/service-mall/traffic-plan', '/service-mall/smart-services',
+  '/device-models',
   '/cloud-algorithm-config',
   '/video-square', '/video-playback', '/device-management', '/vlstream/device',
   '/isup/isupDevice', '/ehome/device', '/rtsp/rtspDevice', '/onvif/cameraManage',
@@ -58,6 +64,8 @@ const routeAliases = {
   '/device-config': ['/device-management'],
   '/device-ai-event': ['/device-management'],
   '/camera-settings': ['/device-management'],
+  '/device-models/:id/edit': ['/device-models'],
+  '/iot-devices/:deviceId': ['/device-models', ...devicePages],
   '/dahua/dahuaDevice': devicePages,
   '/channel/list/index/:deviceId/:parentChannelId?': ['/gbmanger/device'],
   '/channel/gbRecordDetail/index/:deviceId/:channelId': ['/gbmanger/device'],

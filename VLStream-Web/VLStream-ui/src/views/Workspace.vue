@@ -27,31 +27,40 @@
             </div>
           </div>
 
-          <div class="stats-section">
+          <div v-loading="approvalLoading" class="stats-section">
             <div class="stat-card">
               <div class="stat-label">{{ tp('待审批') }}</div>
               <div class="stat-value-row">
-                <span class="stat-number">12</span>
+                <span class="stat-number">{{ approvalSummary.pendingCount }}</span>
                 <span class="stat-change">
-                  {{ tp('相较昨日') }} <em class="up">▲ 8</em>
+                  {{ tp('相较昨日') }}
+                  <em :class="approvalSummary.pendingDeltaYesterday >= 0 ? 'up' : 'down'">
+                    {{ formatDelta(approvalSummary.pendingDeltaYesterday) }}
+                  </em>
                 </span>
               </div>
             </div>
             <div class="stat-card">
               <div class="stat-label">{{ tp('已审批') }}</div>
               <div class="stat-value-row">
-                <span class="stat-number">4</span>
+                <span class="stat-number">{{ approvalSummary.approvedCount }}</span>
                 <span class="stat-change">
-                  {{ tp('相较昨日') }} <em class="down">▼ 2</em>
+                  {{ tp('相较昨日') }}
+                  <em :class="approvalSummary.approvedDeltaYesterday >= 0 ? 'up' : 'down'">
+                    {{ formatDelta(approvalSummary.approvedDeltaYesterday) }}
+                  </em>
                 </span>
               </div>
             </div>
             <div class="stat-card">
               <div class="stat-label">{{ tp('所有申请') }}</div>
               <div class="stat-value-row">
-                <span class="stat-number">76</span>
+                <span class="stat-number">{{ approvalSummary.totalCount }}</span>
                 <span class="stat-change">
-                  {{ tp('相较昨日') }} <em class="down">▼ 10</em>
+                  {{ tp('相较昨日') }}
+                  <em :class="approvalSummary.totalDeltaYesterday >= 0 ? 'up' : 'down'">
+                    {{ formatDelta(approvalSummary.totalDeltaYesterday) }}
+                  </em>
                 </span>
               </div>
             </div>
@@ -119,26 +128,23 @@
       <div class="approval-panel">
         <div class="panel-header">
           <h3>{{ tp('我的待审核') }}</h3>
-          <el-link type="primary" class="more-link">{{ tp('更多') }}</el-link>
+          <el-button link type="primary" @click="loadApprovals">{{ tp('刷新') }}</el-button>
         </div>
-        <div class="table-container">
+        <div v-loading="approvalLoading" class="table-container">
+          <el-empty v-if="!approvalLoading && !approvalData.length" :description="tp('暂无待审批记录')" :image-size="48" />
           <TableSelf
+            v-else
             class="approval-table new_table"
             header-cell-class-name="approval_header_cell"
             :data="approvalData"
-            current-row-key="deviceId"
+            current-row-key="id"
           >
-            <el-table-column prop="deviceName" :label="tp('设备名称')" :width="clacPXToVW(140)" />
-            <el-table-column prop="tag" :label="tp('标签')" :width="clacPXToVW(120)">
-              <template #default="scope">
-                <span class="tag-pill">{{ scope.row.tag }}</span>
-              </template>
-            </el-table-column>
+            <el-table-column prop="deviceName" :label="tp('设备名称')" :width="clacPXToVW(150)" />
             <el-table-column prop="deviceId" :label="tp('设备ID')" :width="clacPXToVW(140)" />
-            <el-table-column prop="deviceType" :label="tp('设备类型')" :width="clacPXToVW(120)" />
-            <el-table-column prop="position" :label="tp('设备位置')" :width="clacPXToVW(160)" />
-            <el-table-column prop="algorithm" :label="tp('拥有算法')" show-overflow-tooltip />
-            <el-table-column prop="applicant" :label="tp('申请人')" />
+            <el-table-column prop="deviceType" :label="tp('设备类型')" :width="clacPXToVW(110)" />
+            <el-table-column prop="position" :label="tp('设备位置')" :width="clacPXToVW(160)" show-overflow-tooltip />
+            <el-table-column prop="applyReason" :label="tp('申请原因')" show-overflow-tooltip />
+            <el-table-column prop="applicant" :label="tp('申请人')" :width="clacPXToVW(110)" />
             <el-table-column :label="tp('操作')" fixed="right" align="right" :width="clacPXToVW(220)">
               <template #default="scope">
                 <div class="operate-box flexRowAC">
@@ -146,20 +152,31 @@
                     <oort-svg-icon width="14" height="14" name="detail_icon" class="new_table_svg_group_svg" />
                     <span>{{ tp('详情') }}</span>
                   </div>
-                  <div class="new_table_svg_group" @click="handleEdit(scope.row)">
-                    <oort-svg-icon width="14" height="14" name="edit_icon" class="new_table_svg_group_svg" />
-                    <span>{{ tp('编辑') }}</span>
-                  </div>
-                  <div class="new_table_svg_group" @click="handleDelete(scope.row)">
-                    <oort-svg-icon color="red" width="14" height="14" name="delete_icon" class="new_table_svg_group_svg" />
-                    <span>{{ tp('删除') }}</span>
-                  </div>
+                  <el-button link type="success" size="small" @click="handleApprove(scope.row)">{{ tp('通过') }}</el-button>
+                  <el-button link type="danger" size="small" @click="handleReject(scope.row)">{{ tp('驳回') }}</el-button>
                 </div>
               </template>
             </el-table-column>
           </TableSelf>
         </div>
       </div>
+
+      <el-dialog v-model="approvalDetailVisible" :title="tp('申请详情')" width="520px" append-to-body>
+        <el-descriptions v-if="selectedApproval" :column="1" border>
+          <el-descriptions-item :label="tp('设备名称')">{{ selectedApproval.deviceName }}</el-descriptions-item>
+          <el-descriptions-item :label="tp('设备ID')">{{ selectedApproval.deviceId }}</el-descriptions-item>
+          <el-descriptions-item :label="tp('设备类型')">{{ selectedApproval.deviceType }}</el-descriptions-item>
+          <el-descriptions-item :label="tp('设备位置')">{{ selectedApproval.position }}</el-descriptions-item>
+          <el-descriptions-item :label="tp('申请人')">{{ selectedApproval.applicant }}</el-descriptions-item>
+          <el-descriptions-item :label="tp('申请原因')">{{ selectedApproval.applyReason || '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="tp('申请备注')">{{ selectedApproval.applyRemark || '-' }}</el-descriptions-item>
+        </el-descriptions>
+        <template #footer>
+          <el-button @click="approvalDetailVisible = false">{{ tp('关闭') }}</el-button>
+          <el-button v-if="selectedApproval" type="danger" plain @click="handleReject(selectedApproval)">{{ tp('驳回') }}</el-button>
+          <el-button v-if="selectedApproval" type="primary" @click="handleApprove(selectedApproval)">{{ tp('通过') }}</el-button>
+        </template>
+      </el-dialog>
     </div>
   </div>
 
@@ -195,7 +212,13 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 
 import { useRouter } from 'vue-router'
 import { FullScreen } from '@element-plus/icons-vue'
 import { getVlsDeviceCatalog } from '@/api/vlsDeviceCatalog'
-import { ElMessage } from 'element-plus'
+import {
+  approveWorkspaceRequest,
+  getWorkspaceApprovalSummary,
+  getWorkspacePendingApprovals,
+  rejectWorkspaceRequest
+} from '@/api/proMall'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { clacPXToVW } from '@/utils/index'
 import { canAccessPage } from '@/utils/menuAccess.mjs'
 import { menuPermissions, navigationUser } from '@/utils/menuAccessState'
@@ -329,6 +352,17 @@ const workspacePlayerRef = ref(null)
 
 const hotDevices = ref([])
 const approvalData = ref([])
+const approvalLoading = ref(false)
+const approvalDetailVisible = ref(false)
+const selectedApproval = ref(null)
+const approvalSummary = ref({
+  pendingCount: 0,
+  approvedCount: 0,
+  totalCount: 0,
+  pendingDeltaYesterday: 0,
+  approvedDeltaYesterday: 0,
+  totalDeltaYesterday: 0
+})
 const devicesLoading = ref(true)
 const deviceLoadFailed = ref(false)
 
@@ -369,16 +403,70 @@ const handlePlay = (device) => {
   showPlayer.value = true
 }
 
-const handleDetail = () => {
-  ElMessage.info(tp('详情功能开发中'))
+const formatDelta = (delta) => {
+  const num = Number(delta || 0)
+  return num >= 0 ? `▲ ${num}` : `▼ ${Math.abs(num)}`
 }
 
-const handleEdit = () => {
-  ElMessage.info(tp('编辑功能开发中'))
+const handleDetail = (row) => {
+  selectedApproval.value = row
+  approvalDetailVisible.value = true
 }
 
-const handleDelete = () => {
-  ElMessage.info(tp('删除功能开发中'))
+const handleApprove = async (row) => {
+  try {
+    await ElMessageBox.confirm(tp('确认审批通过该设备申请吗？'), tp('审批确认'), {
+      confirmButtonText: tp('通过'),
+      cancelButtonText: tp('取消'),
+      type: 'success'
+    })
+    await approveWorkspaceRequest(row.id, { comment: '工作台审批通过' })
+    ElMessage.success(tp('已审批通过'))
+    approvalDetailVisible.value = false
+    await loadApprovals()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || tp('审批操作失败'))
+    }
+  }
+}
+
+const handleReject = async (row) => {
+  try {
+    const { value } = await ElMessageBox.prompt(tp('请输入驳回原因（可选）'), tp('审批驳回'), {
+      confirmButtonText: tp('驳回'),
+      cancelButtonText: tp('取消'),
+      inputPlaceholder: tp('原因说明')
+    })
+    await rejectWorkspaceRequest(row.id, { comment: value || '工作台驳回' })
+    ElMessage.success(tp('已驳回申请'))
+    approvalDetailVisible.value = false
+    await loadApprovals()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || tp('审批操作失败'))
+    }
+  }
+}
+
+async function loadApprovals() {
+  approvalLoading.value = true
+  try {
+    const [sumRes, listRes] = await Promise.allSettled([
+      getWorkspaceApprovalSummary(),
+      getWorkspacePendingApprovals({ page: 1, size: 10 })
+    ])
+    if (sumRes.status === 'fulfilled' && sumRes.value?.data) {
+      approvalSummary.value = { ...approvalSummary.value, ...sumRes.value.data }
+    }
+    if (listRes.status === 'fulfilled' && Array.isArray(listRes.value?.data?.records)) {
+      approvalData.value = listRes.value.data.records
+    } else {
+      approvalData.value = []
+    }
+  } finally {
+    approvalLoading.value = false
+  }
 }
 
 async function loadDevices() {
@@ -397,6 +485,7 @@ onMounted(() => {
   startClock()
   startWeatherRefresh()
   void loadDevices()
+  void loadApprovals()
 })
 
 onBeforeUnmount(() => {

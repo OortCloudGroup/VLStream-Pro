@@ -3,10 +3,12 @@ package com.ruoyi.vlstream.test.vlstream.recording;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.pro.mall.service.DeviceEntitlementService;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiService;
 import com.ruoyi.vlstream.test.vlstream.cloudai.CloudAiSources;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +31,7 @@ public class PlatformRecordingService {
     private final ObjectMapper json;
     private final CloudAiSources sources;
     private final RecordingDeviceAccess access;
+    @Autowired(required = false) private DeviceEntitlementService entitlementService;
     @Value("${platform.recording.directory:./data/platform-recordings}") private String directory;
     @Value("${platform.recording.python:python}") private String python;
     @Value("${platform.recording.reserve-bytes:1073741824}") private long reserveBytes;
@@ -92,6 +95,10 @@ public class PlatformRecordingService {
     public void manual(String id, boolean enabled) {
         Map<String,Object> row = owned(id);
         if (enabled) {
+            if (entitlementService != null) {
+                entitlementService.enforceCloudStorageEntitlement(
+                    String.valueOf(row.get("tenant_id")), String.valueOf(row.get("device_row_id")));
+            }
             requireOnline(sources.resolve(String.valueOf(row.get("grant_id")), String.valueOf(row.get("tenant_id")), String.valueOf(row.get("actor_id"))));
             checkRuntime();
         }
@@ -100,7 +107,14 @@ public class PlatformRecordingService {
     }
 
     public void plan(String id, RecordingPlan plan) {
-        owned(id); plan.validate(); if (plan.enabled) checkRuntime();
+        Map<String,Object> row = owned(id); plan.validate();
+        if (plan.enabled) {
+            if (entitlementService != null) {
+                entitlementService.enforceCloudStorageEntitlement(
+                    String.valueOf(row.get("tenant_id")), String.valueOf(row.get("device_row_id")));
+            }
+            checkRuntime();
+        }
         jdbc.update("UPDATE vls_platform_record_source SET plan_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND tenant_id=?",
             stringify(plan), id, CloudAiService.tenant());
     }

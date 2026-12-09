@@ -204,7 +204,13 @@ import {
   Briefcase,
   Key,
   Lock,
-  UploadFilled
+  UploadFilled,
+  HomeFilled,
+  ShoppingBag,
+  Cloudy,
+  Cpu,
+  MagicStick,
+  Grid
 } from '@element-plus/icons-vue'
 import CollapseToggle from '@/components/CollapseToggle.vue'
 import SidebarMenuNode from './SidebarMenuNode.vue'
@@ -530,7 +536,18 @@ const tp = source => translatePhrase(source)
 
 // menu
 const menuRoutesMap = {
-  'workspace': [],
+  'workspace': [
+    { path: '/workspace', meta: { title: '首页', icon: '首页' } },
+    {
+      path: 'service-mall-menu',
+      meta: { title: '服务商城', icon: '服务商城' },
+      children: [
+        { path: '/service-mall/cloud-storage', meta: { title: '云存储', icon: '云存储' } },
+        { path: '/service-mall/traffic-plan', meta: { title: '流量套餐', icon: '流量套餐' } },
+        { path: '/service-mall/smart-services', meta: { title: '智能服务', icon: '智能服务' } }
+      ]
+    }
+  ],
   'video-aggregation': [
     { path: '/video-square', meta: { title: '视频广场', icon: '视频广场' } },
     { path: '/video-playback', meta: { title: '视频回放', icon: '视频回放' } },
@@ -564,6 +581,7 @@ const menuRoutesMap = {
         { path: '/custom/device', meta: { title: '自定义', icon: '设备管理' } }
       ]
     },
+    { path: '/device-models', meta: { title: '设备模型', icon: '设备模型' } },
     // { path: '/camera-settings', meta: { title: 'Set ', icon: ' Set ' } },
   ],
   'decision-ai': [
@@ -676,7 +694,7 @@ const getMenuRoutes = (menuKey) => {
 
 // whether
 const showSidebar = computed(() => {
-  return activeTopMenu.value !== 'workspace'
+  return currentMenuRoutes.value.length > 0
 })
 
 // : sub page menu path ( device → device )
@@ -763,9 +781,16 @@ const getActiveMenuByRoute = (routePath) => {
   if (route.meta?.parentMenu) {
     return route.meta.parentMenu
   }
+  if (
+    routePath.startsWith('/service-mall/') ||
+    routePath === '/workspace'
+  ) {
+    return 'workspace'
+  }
   // device related sub page
   if (
     routePath.startsWith('/device-') ||
+    routePath.startsWith('/iot-devices') ||
     routePath === '/camera-settings'
   ) {
     return 'video-aggregation'
@@ -866,6 +891,12 @@ const getMenuIcon = (iconName) => {
     '接口权限': Lock,
     '固件管理': UploadFilled,
     '平台设置': Monitor,
+    '首页': HomeFilled,
+    '服务商城': ShoppingBag,
+    '云存储': Cloudy,
+    '流量套餐': Cpu,
+    '智能服务': MagicStick,
+    '设备模型': Grid,
     'wvp-haikang': isupIcon,
     'wvp-ehome': ehomeIcon,
     'wvp-rtsp': rtspIcon,
