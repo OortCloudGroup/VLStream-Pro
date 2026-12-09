@@ -385,3 +385,14 @@ VLS 持有场景、任务、冻结运行快照和事件关联；WVP 持有设备
 重点未决项包括共享媒体撤权断流、IPC Agent 与原厂 Web、固件 OTA 和模型双哈希回执、GPU 当前健康及跨环境并发、收费资金与供应商终态、外部事件契约、跨环境云端检测及工单各分支验收。历史模型源不可达或归档失败须恢复正确源后复验；旧固件 HTTP、网络、媒体和供应商保留策略均依目标环境。自动化测试、隔离数据库和模拟设备只能证明各自覆盖范围，不能替代目标环境中的真实端到端验收。云端智能部署条件、状态语义与维护边界见[云端智能运行说明](docs/CLOUD_AI.md)。
 
 后端位于 `VLStream-Cloud-Backend-Server/vls-stream/`，前端位于 `VLStream-Web/VLStream-ui/`，WVP 在相邻仓库。主要入口：算法 `/algorithm-management`、数据 `/data-management`、标注 `/dataset-annotation` 和 `/smart-annotation`、训练 `/algorithm-training-platform`、模型 `/algorithm-model`、视频 `/video-square`、事件 `/event-management`；联动修改须核对两项目接口、迁移与实际发布状态。
+
+## 8. Pro AIoT 设备模型与服务商城
+
+本节记录 `VLStream-Pro` Sprint 1 已落地的 AIoT 物模型与工作台服务商城业务边界（总规划见 [VLSTREAM_PRO_MASTER_PLAN.md](docs/VLSTREAM_PRO_MASTER_PLAN.md)）：
+
+- **接口隔离**：标准版 `/vlsDeviceModels` 继续管理单台摄像机已部署 AI 模型；Pro 设备模型与服务商城统一使用 `/vls/iot/**`、`/vls/mall/**` 与 `/vls/workspace/approvals/**`。
+- **产品、TSL 与设备总账（Sprint 1 已实现 + 单元测试）**：`iot_trait_template`（6 个全局系统能力积木）与 `iot_product`（含 `000000` 租户内置 3 个样板产品及配套子设备模板）支持跨租户只读浏览与克隆；`iot_thing_model` 区分草稿与不可变已发布版本；`iot_device` 管理直连/网关/子设备拓扑，网关离线级联标记子设备离线；`iot_device_shadow` 维护 `reported/desired/delta`（可选 Redis 热写透）；`iot_telemetry_record` 通过 `IotTelemetryStore` 抽象隔离 V1 MySQL 存储；`iot_device_command_log` 按 `messageId` 幂等追踪。
+- **规则与安全红线（Sprint 1 已实现 + 单元测试）**：`iot_rule_trigger` 强制绑定有效 TSL 字段、`cooldownSeconds` 防抖与最大联动深度 `maxDepth <= 3`；`iot_route_rule` 的 Webhook 拦截回环/内网/元数据 IP（SSRF 防护），OSS 路由强制 `tenant/{tenantId}/iot/` 前缀；`iot_protocol_codec` 永久禁止 `.so/.dll` 原生动态库上传与不安全加载指令。
+- **VLS-Protocol v3.0 与 v2.2 兼容（Sprint 1 已实现 + 单元测试）**：`VlsMqttV3Dispatcher` 处理 `vlstream/v3.0/dev/{deviceId}/up` 7 类标准 `action` 并校验话题/设备匹配与 `tenantBindingProof`；存量 `vlstream/v2.2/dev/{deviceId}/bus` 保持原处理与回执，由 `VlsMqttV2CompatBridge` 静默同步已登记设备的在线态、影子与遥测。
+- **工作台审批与服务商城（Sprint 1 已实现 + 单元测试）**：`/vls/workspace/approvals/**` 基于 `vls_camera_apply_record` 提供真实统计与审批流；`vls_service_catalog` 预置云存储（3）、4G 流量套餐（3）和智能服务（11 上线 + 4 敬请期待）；下单按 `billingBusinessId` 幂等，严格从服务端可信会话读取 `tenantId` 与 `userId`；`DeviceEntitlementService` 汇总 `vls_platform_record_segment` 真实录像容量并提供录像门禁开关（默认关闭以兼容标准版未订购环境）；`TrafficPlanService` 精确计算流量百分比并通过 `ManualMockSimProvider` SPI 同步；`SmartServiceMallService` 支持设备绑定与 ROI 多边形下发。
+- **后续阶段（Phase 2–4 计划中，尚未实施）**：存量 WVP 摄像机全量自动纳入 `iot_device`、TCP 自定义标签与受限沙箱 Lua 执行器、TDengine 时序切换、真实运营商 SIM 卡 SPI 与北向 Open API。

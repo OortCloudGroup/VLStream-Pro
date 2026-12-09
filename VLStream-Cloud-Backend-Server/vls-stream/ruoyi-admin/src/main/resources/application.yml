@@ -65,7 +65,7 @@ user:
 # Spring配置
 spring:
   config:
-    import: classpath:application-compute-legacy.yml,optional:classpath:private/compute-billing/application.yml,optional:file:./ruoyi-admin/config/application.yml
+    import: optional:classpath:application-compute-legacy.yml,optional:classpath:private/compute-billing/application.yml,optional:file:./ruoyi-admin/config/application.yml
   application:
     name: ${ruoyi.name}
   # 资源信息
@@ -108,8 +108,8 @@ spring:
     baseline-version: "1.1.2"
     baseline-description: VLStream Cloud v1.1.2 baseline
     validate-on-migrate: true
-    # 发布物曾遗漏低版本迁移时，可临时设为 true 补齐；稳定后恢复 false。
-    out-of-order: ${FLYWAY_OUT_OF_ORDER:false}
+    # Pro 使用独立高号段 V2_0_0_001+，默认开启 out-of-order=true，确保后续合入标准版 V1_2_0_09x 迁移时不报错。
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
     deserialization:
       # 允许对象忽略json中不存在的属性
       fail_on_unknown_properties: false

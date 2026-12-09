@@ -205,6 +205,28 @@ public class OpenAiVisionClient {
 		return complete(provider, body.toString(), "算法草稿生成", null);
 	}
 
+	/** Generates concise plain text through an authorized OpenAI-compatible provider (e.g. OortCloud). */
+	public String generateText(LlmProvider provider, String instructions, String input, int maxTokens, String operation) {
+		if (provider == null || !Boolean.TRUE.equals(provider.getEnabled())) {
+			throw new ServiceException("大模型配置不存在或已禁用");
+		}
+		if (StringUtils.isBlank(provider.getModelName())) {
+			throw new ServiceException("请先在大模型管理中选择模型");
+		}
+		int safeTokens = Math.max(256, Math.min(maxTokens, 4096));
+		JSONArray messages = new JSONArray();
+		messages.add(new JSONObject().set("role", "system").set("content", instructions));
+		messages.add(new JSONObject().set("role", "user").set("content", input));
+		JSONObject body = new JSONObject().set("model", provider.getModelName()).set("messages", messages)
+			.set("stream", false).set("max_tokens", safeTokens);
+		if (StringUtils.equalsAnyIgnoreCase(provider.getModelName(), "glm-5.3", "glm-5.3-flash", "glm-5.3-flashx")) {
+			body.set("reasoning_effort", "low");
+		} else if (StringUtils.equalsAnyIgnoreCase(provider.getModelName(), "glm-4.6", "glm-4.7", "glm-5", "glm-5.1", "glm-5.2")) {
+			body.set("thinking", new JSONObject().set("type", "disabled"));
+		}
+		return complete(provider, body.toString(), StringUtils.defaultIfBlank(operation, "文本生成"), null);
+	}
+
 	private String complete(LlmProvider provider, String payload, String operation, Consumer<String> delta) {
 		return complete(provider, payload, operation, delta, false);
 	}

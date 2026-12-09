@@ -25,6 +25,7 @@
 | OM 转换、模型归档、发布与摄像机下发 | [§5 模型转换、归档与下发](BUSINESS_PROCESSES.md#5-模型转换归档与下发)；[OM 转换](docs/OM_CONVERSION.md) | 精选不等于发布。固定工件版本和摘要；转换、发布、设备收到与实际推理分别验收。 |
 | 云端检测、事件、视觉复核、处置、工单 | [§6 云端智能、智能编排、事件、视觉复核与工单](BUSINESS_PROCESSES.md#6-云端智能智能编排事件视觉复核与工单)；[云端智能](docs/CLOUD_AI.md) | 先确认事件来源、租户、关联媒体及复核状态，再判断是否生成正式事件或工单。 |
 | 验收、发布影响、待确认边界 | [§7 验收与维护入口](BUSINESS_PROCESSES.md#7-验收与维护入口) | 按目标环境和业务终点验证。单测、模拟设备、健康检查与历史部署各自记录，不混成一次完整验收。 |
+| Pro AIoT 设备模型与服务商城 | [§8 Pro AIoT 设备模型与服务商城](BUSINESS_PROCESSES.md#8-pro-aiot-设备模型与服务商城) | `/vls/iot/**` 与 `/vls/mall/**` 独立于 `/vlsDeviceModels`；服务端会话权威确定 `tenantId/userId`；V1 时序走 `IotTelemetryStore`。 |
 
 涉及训练、OM、Hi3519DV500、下发或 GPU 调度，还需读本地忽略文档 `codex/VLSTREAM_AI_TRAINING_CONTEXT.md`。文件不在当前工作区时，标明缺失并核对源码和专项资料，不用历史环境快照补写现状。
 

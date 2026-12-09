@@ -10,6 +10,8 @@ package com.ruoyi.vlstream.test.vlstream.service;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV3Dispatcher;
+import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV3Protocol;
 import com.ruoyi.vlstream.test.vlstream.config.VlsModelDispatchProperties;
 import com.ruoyi.vlstream.test.vlstream.config.VlsMqttProperties;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +24,7 @@ import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
@@ -48,6 +51,10 @@ public class VlsMqttBusService {
 
 	@Autowired(required = false)
 	private DeviceEventFlowDiagnostics diagnostics;
+
+	@Lazy
+	@Autowired(required = false)
+	private VlsMqttV3Dispatcher v3Dispatcher;
 
 	private final Object clientMonitor = new Object();
 	private final ExecutorService inboundExecutor = Executors.newFixedThreadPool(2, runnable -> {
@@ -145,6 +152,15 @@ public class VlsMqttBusService {
 
 	void handleIncomingMessage(String topic, String payload) {
 		if (diagnostics != null) diagnostics.record(DeviceEventFlowDiagnostics.Counter.MQTT_RECEIVED);
+		if (VlsMqttV3Protocol.isUpTopic(topic)) {
+			if (v3Dispatcher != null) {
+				JSONObject v3Reply = v3Dispatcher.dispatch(topic, payload);
+				if (v3Reply != null && StringUtils.isNotBlank(v3Reply.getStr("deviceId"))) {
+					publish(VlsMqttV3Protocol.deviceDownTopic(v3Reply.getStr("deviceId")), v3Reply);
+				}
+			}
+			return;
+		}
 		JSONObject reply = inboundDispatcher.dispatch(topic, payload);
 		if (reply != null) {
 			publish(topic, reply);
@@ -154,11 +170,13 @@ public class VlsMqttBusService {
 	private void subscribeDeviceBus(MqttClient mqttClient) throws Exception {
 		mqttClient.subscribe(VlsMqttProtocol.BUS_TOPIC_FILTER, qos());
 		log.info("Subscribed to VLS 2.2 device bus: {}", VlsMqttProtocol.BUS_TOPIC_FILTER);
+		mqttClient.subscribe(VlsMqttV3Protocol.UP_TOPIC_FILTER, qos());
+		log.info("Subscribed to VLS 3.0 device uplink: {}", VlsMqttV3Protocol.UP_TOPIC_FILTER);
 	}
 
 	private boolean isAllowedTopic(String topic) {
 		return StringUtils.isNotBlank(topic)
-			&& topic.matches("vlstream/v2\\.2/dev/[^/+#]+/bus");
+			&& (topic.matches("vlstream/v2\\.2/dev/[^/+#]+/bus") || VlsMqttV3Protocol.isDownTopic(topic));
 	}
 
 	private int qos() {

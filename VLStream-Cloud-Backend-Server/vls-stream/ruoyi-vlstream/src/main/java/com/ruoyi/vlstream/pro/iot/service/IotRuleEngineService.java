@@ -1,0 +1,484 @@
+package com.ruoyi.vlstream.pro.iot.service;
+
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.ruoyi.common.exception.ServiceException;
+import com.ruoyi.vlstream.pro.common.ProAuthContext;
+import com.ruoyi.vlstream.pro.iot.entity.IotProtocolCodec;
+import com.ruoyi.vlstream.pro.iot.entity.IotRouteRule;
+import com.ruoyi.vlstream.pro.iot.entity.IotRuleAlarmLog;
+import com.ruoyi.vlstream.pro.iot.entity.IotRuleTrigger;
+import com.ruoyi.vlstream.pro.iot.entity.IotScheduleTask;
+import com.ruoyi.vlstream.pro.iot.mapper.IotProtocolCodecMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotRouteRuleMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotRuleAlarmLogMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotRuleTriggerMapper;
+import com.ruoyi.vlstream.pro.iot.mapper.IotScheduleTaskMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Manages triggers, alarm logs, scheduled dispatch tasks, external routes, and protocol codecs.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class IotRuleEngineService {
+
+    public static final int MAX_LINKAGE_DEPTH = 3;
+
+    private final IotRuleTriggerMapper triggerMapper;
+    private final IotRuleAlarmLogMapper alarmLogMapper;
+    private final IotScheduleTaskMapper scheduleTaskMapper;
+    private final IotRouteRuleMapper routeRuleMapper;
+    private final IotProtocolCodecMapper codecMapper;
+    private final IotProductService productService;
+    private final IotTslValidator tslValidator;
+    private final IotSecurityGuard securityGuard;
+    private final IotCommandService commandService;
+
+    @Autowired(required = false)
+    private IotWebhookDispatcher webhookDispatcher;
+
+    void setWebhookDispatcher(IotWebhookDispatcher webhookDispatcher) {
+        this.webhookDispatcher = webhookDispatcher;
+    }
+
+    // --- Triggers ---
+
+    public List<IotRuleTrigger> listTriggers(String productId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        return triggerMapper.selectList(new LambdaQueryWrapper<IotRuleTrigger>()
+                .eq(IotRuleTrigger::getTenantId, tenantId)
+                .eq(IotRuleTrigger::getProductId, productId)
+                .eq(IotRuleTrigger::getDelFlag, "0")
+                .orderByDesc(IotRuleTrigger::getCreateTime));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotRuleTrigger saveTrigger(String productId, IotRuleTrigger input) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        if (input == null || StringUtils.isBlank(input.getName()) || StringUtils.isBlank(input.getIdentifier())) {
+            throw new ServiceException("触发器名称与监控字段（identifier）不能为空", 400);
+        }
+        String tslJson = productService.resolveEffectiveTslJson(productId, tenantId);
+        Map<String, JSONObject> props = tslValidator.indexProperties(tslJson);
+        if (!props.containsKey(input.getIdentifier().trim())) {
+            throw new ServiceException("监控字段未在当前物模型属性中定义: " + input.getIdentifier(), 400);
+        }
+        Date now = new Date();
+        IotRuleTrigger entity = StringUtils.isNotBlank(input.getId())
+                ? triggerMapper.selectOne(new LambdaQueryWrapper<IotRuleTrigger>()
+                        .eq(IotRuleTrigger::getId, input.getId())
+                        .eq(IotRuleTrigger::getTenantId, tenantId)
+                        .eq(IotRuleTrigger::getProductId, productId))
+                : null;
+        boolean isNew = entity == null;
+        if (isNew) {
+            entity = new IotRuleTrigger();
+            entity.setId(UUID.randomUUID().toString());
+            entity.setTenantId(tenantId);
+            entity.setProductId(productId);
+            entity.setRevision(1);
+            entity.setDelFlag("0");
+            entity.setCreateBy(ProAuthContext.currentUsername());
+            entity.setCreateTime(now);
+        }
+        entity.setName(input.getName().trim());
+        entity.setIdentifier(input.getIdentifier().trim());
+        entity.setConditionOp(StringUtils.defaultIfBlank(input.getConditionOp(), "GT"));
+        entity.setThresholdX(input.getThresholdX());
+        entity.setThresholdY(input.getThresholdY());
+        entity.setDurationMinutes(input.getDurationMinutes() == null ? 0 : Math.max(0, input.getDurationMinutes()));
+        entity.setCooldownSeconds(input.getCooldownSeconds() == null ? 60 : Math.max(1, input.getCooldownSeconds()));
+        entity.setAlarmTemplate(StringUtils.defaultIfBlank(input.getAlarmTemplate(), "设备 ${deviceId} 指标 ${identifier} 触发告警 (${value})"));
+        entity.setNotifyChannelsJson(StringUtils.defaultIfBlank(input.getNotifyChannelsJson(), "[\"WEB_INBOX\"]"));
+        entity.setNotifyContactsJson(StringUtils.defaultIfBlank(input.getNotifyContactsJson(), "[]"));
+        entity.setLinkageEnabled(input.getLinkageEnabled() == null ? 0 : input.getLinkageEnabled());
+        entity.setLinkageTargetDeviceId(input.getLinkageTargetDeviceId());
+        entity.setLinkageServiceIdentifier(input.getLinkageServiceIdentifier());
+        entity.setLinkageParamsJson(input.getLinkageParamsJson());
+        entity.setEnabled(input.getEnabled() == null ? 1 : input.getEnabled());
+        entity.setUpdateTime(now);
+
+        if (isNew) {
+            triggerMapper.insert(entity);
+        } else {
+            triggerMapper.updateById(entity);
+        }
+        return entity;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteTrigger(String productId, String triggerId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        IotRuleTrigger existing = triggerMapper.selectOne(new LambdaQueryWrapper<IotRuleTrigger>()
+                .eq(IotRuleTrigger::getId, triggerId)
+                .eq(IotRuleTrigger::getTenantId, tenantId)
+                .eq(IotRuleTrigger::getProductId, productId));
+        if (existing != null) {
+            triggerMapper.deleteById(existing.getId());
+        }
+    }
+
+    public List<IotRuleAlarmLog> listAlarmLogs(String productId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        return alarmLogMapper.selectList(new LambdaQueryWrapper<IotRuleAlarmLog>()
+                .eq(IotRuleAlarmLog::getTenantId, tenantId)
+                .eq(IotRuleAlarmLog::getProductId, productId)
+                .orderByDesc(IotRuleAlarmLog::getTriggeredAt)
+                .last("LIMIT 100"));
+    }
+
+    public List<IotRuleAlarmLog> evaluateTelemetry(String tenantId, String productId, String deviceId,
+                                                 Map<String, Object> values, int depth) {
+        if (depth > MAX_LINKAGE_DEPTH) {
+            log.warn("Rule linkage depth exceeded maxDepth={}: tenantId={}, productId={}, deviceId={}",
+                    MAX_LINKAGE_DEPTH, tenantId, productId, deviceId);
+            return Collections.emptyList();
+        }
+        if (values == null || values.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IotRuleTrigger> triggers = triggerMapper.selectList(new LambdaQueryWrapper<IotRuleTrigger>()
+                .eq(IotRuleTrigger::getTenantId, tenantId)
+                .eq(IotRuleTrigger::getProductId, productId)
+                .eq(IotRuleTrigger::getEnabled, 1)
+                .eq(IotRuleTrigger::getDelFlag, "0"));
+        List<IotRuleAlarmLog> fired = new ArrayList<IotRuleAlarmLog>();
+        if (triggers != null && !triggers.isEmpty()) {
+            Date now = new Date();
+            for (IotRuleTrigger trigger : triggers) {
+                if (!values.containsKey(trigger.getIdentifier())) {
+                    continue;
+                }
+                Object rawVal = values.get(trigger.getIdentifier());
+                if (!matchesCondition(trigger, rawVal)) {
+                    continue;
+                }
+                if (isInCooldown(trigger, now)) {
+                    continue;
+                }
+                IotRuleAlarmLog logEntry = new IotRuleAlarmLog();
+                logEntry.setId(UUID.randomUUID().toString());
+                logEntry.setTenantId(tenantId);
+                logEntry.setTriggerId(trigger.getId());
+                logEntry.setProductId(productId);
+                logEntry.setDeviceId(deviceId);
+                logEntry.setIdentifier(trigger.getIdentifier());
+                logEntry.setTriggerValue(String.valueOf(rawVal));
+                logEntry.setAlarmMessage(formatAlarmMessage(trigger, deviceId, rawVal));
+                logEntry.setSendStatus("SENT");
+                logEntry.setTriggeredAt(now);
+                alarmLogMapper.insert(logEntry);
+                fired.add(logEntry);
+
+                trigger.setLastTriggeredAt(now);
+                triggerMapper.updateById(trigger);
+
+                if (Integer.valueOf(1).equals(trigger.getLinkageEnabled())
+                        && StringUtils.isNotBlank(trigger.getLinkageTargetDeviceId())
+                        && StringUtils.isNotBlank(trigger.getLinkageServiceIdentifier())
+                        && depth + 1 <= MAX_LINKAGE_DEPTH) {
+                    try {
+                        Map<String, Object> params = StringUtils.isBlank(trigger.getLinkageParamsJson())
+                                ? Collections.<String, Object>emptyMap()
+                                : JSONUtil.parseObj(trigger.getLinkageParamsJson());
+                        commandService.invokeServiceScoped(tenantId,
+                                trigger.getLinkageTargetDeviceId(),
+                                trigger.getLinkageServiceIdentifier(),
+                                params,
+                                "linkage-" + logEntry.getId() + "-d" + (depth + 1));
+                    } catch (Exception ex) {
+                        log.warn("Rule linkage command failed: triggerId={}, reason={}", trigger.getId(), ex.getMessage());
+                    }
+                }
+            }
+        }
+        if (webhookDispatcher != null) {
+            webhookDispatcher.dispatchTelemetryAsync(tenantId, productId, deviceId, values, fired);
+        }
+        return fired;
+    }
+
+    // --- Schedules ---
+
+    public List<IotScheduleTask> listSchedules(String productId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        return scheduleTaskMapper.selectList(new LambdaQueryWrapper<IotScheduleTask>()
+                .eq(IotScheduleTask::getTenantId, tenantId)
+                .eq(IotScheduleTask::getProductId, productId)
+                .eq(IotScheduleTask::getDelFlag, "0")
+                .orderByDesc(IotScheduleTask::getCreateTime));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotScheduleTask saveSchedule(String productId, IotScheduleTask input) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        if (input == null || StringUtils.isBlank(input.getName()) || StringUtils.isBlank(input.getServiceIdentifier())) {
+            throw new ServiceException("定时任务名称与下发指令标识不能为空", 400);
+        }
+        String tslJson = productService.resolveEffectiveTslJson(productId, tenantId);
+        if (!tslValidator.indexServices(tslJson).containsKey(input.getServiceIdentifier().trim())) {
+            throw new ServiceException("下发指令未在物模型服务中定义: " + input.getServiceIdentifier(), 400);
+        }
+        Date now = new Date();
+        IotScheduleTask task = StringUtils.isNotBlank(input.getId())
+                ? scheduleTaskMapper.selectOne(new LambdaQueryWrapper<IotScheduleTask>()
+                        .eq(IotScheduleTask::getId, input.getId())
+                        .eq(IotScheduleTask::getTenantId, tenantId)
+                        .eq(IotScheduleTask::getProductId, productId))
+                : null;
+        boolean isNew = task == null;
+        if (isNew) {
+            task = new IotScheduleTask();
+            task.setId(UUID.randomUUID().toString());
+            task.setTenantId(tenantId);
+            task.setProductId(productId);
+            task.setRevision(1);
+            task.setDelFlag("0");
+            task.setCreateBy(ProAuthContext.currentUsername());
+            task.setCreateTime(now);
+        }
+        task.setName(input.getName().trim());
+        task.setExecMode(StringUtils.defaultIfBlank(input.getExecMode(), "RECURRING"));
+        task.setCycleType(StringUtils.defaultIfBlank(input.getCycleType(), "DAILY"));
+        task.setIntervalDays(input.getIntervalDays() == null ? 1 : Math.max(1, input.getIntervalDays()));
+        task.setTriggerTime(StringUtils.defaultIfBlank(input.getTriggerTime(), "00:00:00"));
+        task.setStartTime(input.getStartTime());
+        task.setEndTime(input.getEndTime());
+        task.setTimezone("Asia/Shanghai");
+        task.setTargetDeviceScope(StringUtils.defaultIfBlank(input.getTargetDeviceScope(), "ALL_PRODUCT_DEVICES"));
+        task.setTargetDeviceIdsJson(StringUtils.defaultIfBlank(input.getTargetDeviceIdsJson(), "[]"));
+        task.setServiceIdentifier(input.getServiceIdentifier().trim());
+        task.setCommandPayloadJson(StringUtils.defaultIfBlank(input.getCommandPayloadJson(), "{}"));
+        task.setDescription(input.getDescription());
+        task.setEnabled(input.getEnabled() == null ? 1 : input.getEnabled());
+        task.setUpdateTime(now);
+
+        if (isNew) {
+            scheduleTaskMapper.insert(task);
+        } else {
+            scheduleTaskMapper.updateById(task);
+        }
+        return task;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteSchedule(String productId, String taskId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        IotScheduleTask existing = scheduleTaskMapper.selectOne(new LambdaQueryWrapper<IotScheduleTask>()
+                .eq(IotScheduleTask::getId, taskId)
+                .eq(IotScheduleTask::getTenantId, tenantId)
+                .eq(IotScheduleTask::getProductId, productId));
+        if (existing != null) {
+            scheduleTaskMapper.deleteById(existing.getId());
+        }
+    }
+
+    // --- External Routes ---
+
+    public List<IotRouteRule> listRoutes(String productId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        return routeRuleMapper.selectList(new LambdaQueryWrapper<IotRouteRule>()
+                .eq(IotRouteRule::getTenantId, tenantId)
+                .eq(IotRouteRule::getProductId, productId)
+                .eq(IotRouteRule::getDelFlag, "0")
+                .orderByDesc(IotRouteRule::getCreateTime));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotRouteRule saveRoute(String productId, IotRouteRule input) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        if (input == null || StringUtils.isBlank(input.getName()) || StringUtils.isBlank(input.getRouteType())) {
+            throw new ServiceException("转发规则名称与类型不能为空", 400);
+        }
+        JSONObject cfg = StringUtils.isBlank(input.getConfigJson()) ? new JSONObject() : JSONUtil.parseObj(input.getConfigJson());
+        String routeType = input.getRouteType().trim().toUpperCase();
+        if ("API_WEBHOOK".equals(routeType)) {
+            securityGuard.validateWebhookUrl(cfg.getStr("url"));
+        } else if ("OSS_FILE".equals(routeType)) {
+            String safePrefix = securityGuard.validateOssFileRoute(cfg.getStr("ossConfigKey"), tenantId, cfg.getStr("pathSuffix"));
+            cfg.set("resolvedPrefix", safePrefix);
+        }
+
+        Date now = new Date();
+        IotRouteRule rule = StringUtils.isNotBlank(input.getId())
+                ? routeRuleMapper.selectOne(new LambdaQueryWrapper<IotRouteRule>()
+                        .eq(IotRouteRule::getId, input.getId())
+                        .eq(IotRouteRule::getTenantId, tenantId)
+                        .eq(IotRouteRule::getProductId, productId))
+                : null;
+        boolean isNew = rule == null;
+        if (isNew) {
+            rule = new IotRouteRule();
+            rule.setId(UUID.randomUUID().toString());
+            rule.setTenantId(tenantId);
+            rule.setProductId(productId);
+            rule.setRevision(1);
+            rule.setDelFlag("0");
+            rule.setCreateBy(ProAuthContext.currentUsername());
+            rule.setCreateTime(now);
+        }
+        rule.setName(input.getName().trim());
+        rule.setRouteType(routeType);
+        rule.setConfigJson(cfg.toString());
+        rule.setEnabled(input.getEnabled() == null ? 1 : input.getEnabled());
+        rule.setUpdateTime(now);
+
+        if (isNew) {
+            routeRuleMapper.insert(rule);
+        } else {
+            routeRuleMapper.updateById(rule);
+        }
+        return rule;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteRoute(String productId, String routeId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        IotRouteRule existing = routeRuleMapper.selectOne(new LambdaQueryWrapper<IotRouteRule>()
+                .eq(IotRouteRule::getId, routeId)
+                .eq(IotRouteRule::getTenantId, tenantId)
+                .eq(IotRouteRule::getProductId, productId));
+        if (existing != null) {
+            routeRuleMapper.deleteById(existing.getId());
+        }
+    }
+
+    // --- Protocol Codecs ---
+
+    public List<IotProtocolCodec> listCodecs(String productId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        return codecMapper.selectList(new LambdaQueryWrapper<IotProtocolCodec>()
+                .eq(IotProtocolCodec::getTenantId, tenantId)
+                .eq(IotProtocolCodec::getProductId, productId)
+                .eq(IotProtocolCodec::getDelFlag, "0")
+                .orderByDesc(IotProtocolCodec::getCreateTime));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public IotProtocolCodec saveCodec(String productId, IotProtocolCodec input) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        if (input == null || StringUtils.isBlank(input.getName())) {
+            throw new ServiceException("编解码器名称不能为空", 400);
+        }
+        securityGuard.validateCodecDefinition(input.getCodecType(), input.getName(), input.getScriptContent());
+
+        Date now = new Date();
+        IotProtocolCodec codec = StringUtils.isNotBlank(input.getId())
+                ? codecMapper.selectOne(new LambdaQueryWrapper<IotProtocolCodec>()
+                        .eq(IotProtocolCodec::getId, input.getId())
+                        .eq(IotProtocolCodec::getTenantId, tenantId)
+                        .eq(IotProtocolCodec::getProductId, productId))
+                : null;
+        boolean isNew = codec == null;
+        if (isNew) {
+            codec = new IotProtocolCodec();
+            codec.setId(UUID.randomUUID().toString());
+            codec.setTenantId(tenantId);
+            codec.setProductId(productId);
+            codec.setRevision(1);
+            codec.setDelFlag("0");
+            codec.setCreateBy(ProAuthContext.currentUsername());
+            codec.setCreateTime(now);
+        }
+        codec.setName(input.getName().trim());
+        codec.setCodecType(StringUtils.defaultIfBlank(input.getCodecType(), "JSONPATH"));
+        codec.setDirection(StringUtils.defaultIfBlank(input.getDirection(), "BOTH"));
+        codec.setScriptContent(input.getScriptContent());
+        codec.setMappingJson(StringUtils.defaultIfBlank(input.getMappingJson(), "{}"));
+        codec.setEnabled(input.getEnabled() == null ? 1 : input.getEnabled());
+        codec.setUpdateTime(now);
+
+        if (isNew) {
+            codecMapper.insert(codec);
+        } else {
+            codecMapper.updateById(codec);
+        }
+        return codec;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteCodec(String productId, String codecId) {
+        String tenantId = ProAuthContext.requireTenantId();
+        productService.requireOwnedProduct(productId, tenantId);
+        IotProtocolCodec existing = codecMapper.selectOne(new LambdaQueryWrapper<IotProtocolCodec>()
+                .eq(IotProtocolCodec::getId, codecId)
+                .eq(IotProtocolCodec::getTenantId, tenantId)
+                .eq(IotProtocolCodec::getProductId, productId));
+        if (existing != null) {
+            codecMapper.deleteById(existing.getId());
+        }
+    }
+
+    private static boolean isInCooldown(IotRuleTrigger trigger, Date now) {
+        if (trigger.getLastTriggeredAt() == null) {
+            return false;
+        }
+        int cooldown = trigger.getCooldownSeconds() == null ? 60 : trigger.getCooldownSeconds();
+        return now.getTime() - trigger.getLastTriggeredAt().getTime() < cooldown * 1000L;
+    }
+
+    private static boolean matchesCondition(IotRuleTrigger trigger, Object rawValue) {
+        if (rawValue == null) {
+            return false;
+        }
+        String op = StringUtils.upperCase(trigger.getConditionOp());
+        if ("EQ".equals(op)) {
+            if (trigger.getThresholdX() != null && rawValue instanceof Number) {
+                return Double.compare(((Number) rawValue).doubleValue(), trigger.getThresholdX()) == 0;
+            }
+            return String.valueOf(rawValue).equals(String.valueOf(trigger.getThresholdX()));
+        }
+        double val;
+        if (rawValue instanceof Number) {
+            val = ((Number) rawValue).doubleValue();
+        } else {
+            try {
+                val = Double.parseDouble(String.valueOf(rawValue));
+            } catch (NumberFormatException ex) {
+                return false;
+            }
+        }
+        Double x = trigger.getThresholdX();
+        Double y = trigger.getThresholdY();
+        if ("GT".equals(op) && x != null) return val > x;
+        if ("GTE".equals(op) && x != null) return val >= x;
+        if ("LT".equals(op) && x != null) return val < x;
+        if ("LTE".equals(op) && x != null) return val <= x;
+        if ("OUT_OF_RANGE".equals(op) && x != null && y != null) return val > x || val < y;
+        return false;
+    }
+
+    private static String formatAlarmMessage(IotRuleTrigger trigger, String deviceId, Object rawVal) {
+        String tpl = StringUtils.defaultIfBlank(trigger.getAlarmTemplate(), "设备 ${deviceId} 触发告警: ${identifier}=${value}");
+        return tpl.replace("${deviceId}", StringUtils.defaultString(deviceId))
+                .replace("${identifier}", StringUtils.defaultString(trigger.getIdentifier()))
+                .replace("${value}", String.valueOf(rawVal));
+    }
+}

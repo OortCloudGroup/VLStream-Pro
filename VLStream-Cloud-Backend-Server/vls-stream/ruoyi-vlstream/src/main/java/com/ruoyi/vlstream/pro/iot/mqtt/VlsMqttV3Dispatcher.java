@@ -1,0 +1,272 @@
+package com.ruoyi.vlstream.pro.iot.mqtt;
+
+import cn.hutool.json.JSONArray;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
+import com.ruoyi.common.helper.TenantContextHolder;
+import com.ruoyi.vlstream.pro.iot.entity.IotDevice;
+import com.ruoyi.vlstream.pro.iot.mapper.IotDeviceMapper;
+import com.ruoyi.vlstream.pro.iot.service.IotCommandService;
+import com.ruoyi.vlstream.pro.iot.service.IotDeviceService;
+import com.ruoyi.vlstream.pro.iot.service.IotProductService;
+import com.ruoyi.vlstream.pro.iot.service.IotRuleEngineService;
+import com.ruoyi.vlstream.pro.iot.service.IotShadowService;
+import com.ruoyi.vlstream.pro.iot.service.IotTslValidator;
+import com.ruoyi.vlstream.pro.iot.store.IotTelemetryStore;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Handles VLS-Protocol v3.0 uplink MQTT envelopes across 7 standard IoT actions.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class VlsMqttV3Dispatcher {
+
+    private final IotDeviceMapper deviceMapper;
+    private final IotDeviceService deviceService;
+    private final IotProductService productService;
+    private final IotTslValidator tslValidator;
+    private final IotShadowService shadowService;
+    private final IotTelemetryStore telemetryStore;
+    private final IotCommandService commandService;
+    private final IotRuleEngineService ruleEngineService;
+
+    public JSONObject dispatch(String topic, String rawPayload) {
+        if (!VlsMqttV3Protocol.isUpTopic(topic) || StringUtils.isBlank(rawPayload)) {
+            return null;
+        }
+        JSONObject envelope;
+        try {
+            envelope = JSONUtil.parseObj(rawPayload);
+        } catch (Exception ex) {
+            log.warn("Invalid JSON on MQTT v3.0 topic={}", topic);
+            return null;
+        }
+        if (!VlsMqttV3Protocol.VERSION.equals(envelope.getStr("protocolVersion"))) {
+            return null;
+        }
+        String deviceId = StringUtils.trimToEmpty(envelope.getStr("deviceId"));
+        if (StringUtils.isBlank(deviceId)) {
+            return null;
+        }
+        try {
+            if (!StringUtils.equals(topic, VlsMqttV3Protocol.deviceUpTopic(deviceId))) {
+                log.warn("MQTT v3.0 topic/deviceId spoofing rejected: topic={}, deviceId={}", topic, deviceId);
+                return null;
+            }
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+
+        IotDevice device = deviceMapper.selectByDeviceIdUnscoped(deviceId);
+        if (device == null) {
+            log.warn("MQTT v3.0 message ignored for unregistered deviceId={}", deviceId);
+            return errorReply(envelope, deviceId, 404, "设备未在统一物模型平台注册");
+        }
+        if (StringUtils.isNotBlank(envelope.getStr("tenantId"))
+                && !StringUtils.equals(device.getTenantId(), envelope.getStr("tenantId"))) {
+            log.warn("MQTT v3.0 tenantId mismatch rejected: deviceId={}", deviceId);
+            return errorReply(envelope, deviceId, 403, "租户身份校验失败");
+        }
+        if (StringUtils.isNotBlank(device.getTenantBindingProof())) {
+            String proof = envelope.getStr("tenantBindingProof");
+            if (!VlsMqttV3Protocol.constantTimeEquals(device.getTenantBindingProof(), proof)) {
+                log.warn("MQTT v3.0 tenantBindingProof verification failed: deviceId={}", deviceId);
+                return errorReply(envelope, deviceId, 403, "设备归属签名校验失败");
+            }
+        }
+
+        String previousTenant = TenantContextHolder.getTenantId();
+        TenantContextHolder.setTenantId(device.getTenantId());
+        try {
+            String action = StringUtils.trimToEmpty(envelope.getStr("action"));
+            return routeDeviceAction(device, envelope, action, envelope.getJSONObject("data"));
+        } catch (Exception ex) {
+            log.warn("MQTT v3.0 dispatch error: deviceId={}, action={}, err={}",
+                    deviceId, envelope.getStr("action"), ex.getMessage());
+            return errorReply(envelope, deviceId, 400, ex.getMessage());
+        } finally {
+            if (StringUtils.isBlank(previousTenant)) {
+                TenantContextHolder.clear();
+            } else {
+                TenantContextHolder.setTenantId(previousTenant);
+            }
+        }
+    }
+
+    private JSONObject routeDeviceAction(IotDevice device, JSONObject envelope, String action, JSONObject data) {
+        String tenantId = device.getTenantId();
+        String deviceId = device.getDeviceId();
+        Date now = new Date();
+        deviceService.updateOnlineStatus(tenantId, deviceId, "ONLINE", now);
+
+        if (VlsMqttV3Protocol.ACTION_PROPERTY_REPORT.equals(action)) {
+            Map<String, Object> props = toMap(data);
+            String tslJson = productService.resolveEffectiveTslJson(device.getProductId(), tenantId);
+            tslValidator.validateReportedProperties(tslJson, props);
+            Map<String, Object> shadow = shadowService.updateReported(tenantId, deviceId, props);
+            telemetryStore.writeTelemetry(tenantId, deviceId, device.getProductId(), props, Instant.now());
+            ruleEngineService.evaluateTelemetry(tenantId, device.getProductId(), deviceId, props, 0);
+            JSONObject replyData = new JSONObject();
+            replyData.set("reportedVersion", shadow.get("reportedVersion"));
+            return ackReply(envelope, deviceId, action, replyData);
+        }
+
+        if (VlsMqttV3Protocol.ACTION_PROPERTY_SET.equals(action)) {
+            String sourceMsgId = envelope.getStr("sourceMsgId");
+            boolean ok = data == null || data.getBool("success", true);
+            commandService.acknowledgeCommand(tenantId, deviceId, sourceMsgId, ok,
+                    data == null ? "{}" : data.toString(), ok ? null : data.getStr("error"));
+            if (ok && data != null && data.getJSONObject("reported") != null) {
+                shadowService.updateReported(tenantId, deviceId, toMap(data.getJSONObject("reported")));
+            }
+            return null;
+        }
+
+        if (VlsMqttV3Protocol.ACTION_EVENT_POST.equals(action)) {
+            if (data == null || StringUtils.isBlank(data.getStr("identifier"))) {
+                return errorReply(envelope, deviceId, 400, "事件上报缺少 identifier");
+            }
+            String identifier = data.getStr("identifier").trim();
+            JSONObject params = data.getJSONObject("params") != null ? data.getJSONObject("params") : new JSONObject();
+            telemetryStore.writeEvent(tenantId, deviceId, device.getProductId(), identifier, toMap(params), Instant.now());
+            JSONObject eventMarker = new JSONObject();
+            eventMarker.set("lastEvent", identifier);
+            eventMarker.set("lastEventParams", params);
+            shadowService.updateReported(tenantId, deviceId, toMap(eventMarker));
+            return ackReply(envelope, deviceId, action, new JSONObject().set("identifier", identifier));
+        }
+
+        if (VlsMqttV3Protocol.ACTION_SERVICE_INVOKE.equals(action)) {
+            String sourceMsgId = envelope.getStr("sourceMsgId");
+            boolean ok = data == null || data.getBool("success", true);
+            commandService.acknowledgeCommand(tenantId, deviceId, sourceMsgId, ok,
+                    data == null ? "{}" : data.toString(), ok ? null : data.getStr("error"));
+            return null;
+        }
+
+        if (VlsMqttV3Protocol.ACTION_SHADOW_SYNC.equals(action)) {
+            Map<String, Object> shadow = shadowService.getShadow(tenantId, deviceId);
+            JSONObject replyData = new JSONObject();
+            replyData.set("desired", shadow.get("desired"));
+            replyData.set("delta", shadow.get("delta"));
+            replyData.set("desiredVersion", shadow.get("desiredVersion"));
+            replyData.set("reportedVersion", shadow.get("reportedVersion"));
+            return ackReply(envelope, deviceId, action, replyData);
+        }
+
+        if (VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_STATUS.equals(action)) {
+            if (!"GATEWAY".equalsIgnoreCase(device.getNodeType())) {
+                return errorReply(envelope, deviceId, 403, "仅网关类型设备允许上报子设备状态");
+            }
+            if (data == null) {
+                return errorReply(envelope, deviceId, 400, "缺少子设备状态列表");
+            }
+            String gatewayStatus = data.getStr("gatewayStatus");
+            if ("OFFLINE".equalsIgnoreCase(gatewayStatus)) {
+                deviceService.updateOnlineStatus(tenantId, deviceId, "OFFLINE", now);
+                return ackReply(envelope, deviceId, action, new JSONObject().set("cascadedOffline", true));
+            }
+            JSONArray subDevs = data.getJSONArray("subDevices");
+            int updated = 0;
+            if (subDevs != null) {
+                for (int i = 0; i < subDevs.size(); i++) {
+                    JSONObject item = subDevs.getJSONObject(i);
+                    if (item == null || StringUtils.isBlank(item.getStr("subDeviceId"))) {
+                        continue;
+                    }
+                    String subId = item.getStr("subDeviceId").trim();
+                    IotDevice sub = requireOwnedGatewayChild(device, subId);
+                    String status = StringUtils.defaultIfBlank(item.getStr("onlineStatus"), "ONLINE");
+                    deviceService.updateOnlineStatus(tenantId, sub.getDeviceId(), status, now);
+                    updated++;
+                }
+            }
+            return ackReply(envelope, deviceId, action, new JSONObject().set("updatedCount", updated));
+        }
+
+        if (VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_PROXY.equals(action)) {
+            if (!"GATEWAY".equalsIgnoreCase(device.getNodeType())) {
+                return errorReply(envelope, deviceId, 403, "仅网关类型设备允许代理子设备消息");
+            }
+            if (data == null || StringUtils.isBlank(data.getStr("subDeviceId")) || StringUtils.isBlank(data.getStr("action"))) {
+                return errorReply(envelope, deviceId, 400, "网关代理消息缺少 subDeviceId 或 action");
+            }
+            String subDeviceId = data.getStr("subDeviceId").trim();
+            IotDevice subDevice = requireOwnedGatewayChild(device, subDeviceId);
+            String innerAction = data.getStr("action").trim();
+            if (VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_PROXY.equals(innerAction)
+                    || VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_STATUS.equals(innerAction)) {
+                return errorReply(envelope, deviceId, 400, "不允许嵌套网关代理指令");
+            }
+            JSONObject innerReply = routeDeviceAction(subDevice, envelope, innerAction, data.getJSONObject("payload"));
+            if (innerReply == null) {
+                return null;
+            }
+            JSONObject proxyReplyData = new JSONObject();
+            proxyReplyData.set("subDeviceId", subDeviceId);
+            proxyReplyData.set("action", innerAction);
+            proxyReplyData.set("payload", innerReply.getJSONObject("data"));
+            return ackReply(envelope, deviceId, VlsMqttV3Protocol.ACTION_GATEWAY_SUBDEV_PROXY, proxyReplyData);
+        }
+
+        return errorReply(envelope, deviceId, 400, "不支持的协议 action: " + action);
+    }
+
+    private IotDevice requireOwnedGatewayChild(IotDevice gateway, String subDeviceId) {
+        IotDevice sub = deviceMapper.selectByDeviceIdUnscoped(subDeviceId);
+        if (sub == null
+                || !StringUtils.equals(gateway.getTenantId(), sub.getTenantId())
+                || !StringUtils.equals(gateway.getDeviceId(), sub.getParentGatewayDeviceId())) {
+            throw new IllegalArgumentException("子设备不属于当前网关或跨租户越权: " + subDeviceId);
+        }
+        return sub;
+    }
+
+    private static Map<String, Object> toMap(JSONObject obj) {
+        Map<String, Object> map = new LinkedHashMap<String, Object>();
+        if (obj != null) {
+            for (String key : obj.keySet()) {
+                map.put(key, obj.get(key));
+            }
+        }
+        return map;
+    }
+
+    private static JSONObject ackReply(JSONObject req, String deviceId, String action, JSONObject data) {
+        JSONObject reply = new JSONObject();
+        reply.set("protocolVersion", VlsMqttV3Protocol.VERSION);
+        reply.set("messageId", UUID.randomUUID().toString());
+        reply.set("sourceMsgId", req.getStr("messageId"));
+        reply.set("deviceId", deviceId);
+        reply.set("action", action + ".ack");
+        reply.set("code", 200);
+        reply.set("msg", "ok");
+        reply.set("sentAt", Instant.now().toString());
+        reply.set("data", data == null ? new JSONObject() : data);
+        return reply;
+    }
+
+    private static JSONObject errorReply(JSONObject req, String deviceId, int code, String message) {
+        JSONObject reply = new JSONObject();
+        reply.set("protocolVersion", VlsMqttV3Protocol.VERSION);
+        reply.set("messageId", UUID.randomUUID().toString());
+        reply.set("sourceMsgId", req == null ? null : req.getStr("messageId"));
+        reply.set("deviceId", deviceId);
+        reply.set("action", "error");
+        reply.set("code", code);
+        reply.set("msg", message);
+        reply.set("sentAt", Instant.now().toString());
+        return reply;
+    }
+}

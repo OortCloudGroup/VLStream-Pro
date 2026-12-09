@@ -1,0 +1,258 @@
+import request, { getPlatformAccessToken } from '@/utils/request'
+import { syncLlmAuthorization } from '@/utils/llmAuthorization'
+
+const p = v => encodeURIComponent(v)
+
+export const listIotProducts = (params = {}) => request({
+  url: '/vls/iot/products',
+  method: 'get',
+  params
+})
+
+export const listIotTemplates = () => request({
+  url: '/vls/iot/products/templates',
+  method: 'get'
+})
+
+export const getIotProduct = (id) => request({
+  url: `/vls/iot/products/${p(id)}`,
+  method: 'get'
+})
+
+export const createIotProduct = (data) => request({
+  url: '/vls/iot/products',
+  method: 'post',
+  data
+})
+
+export const updateIotProduct = (id, data) => request({
+  url: `/vls/iot/products/${p(id)}`,
+  method: 'put',
+  data
+})
+
+export const deleteIotProduct = (id) => request({
+  url: `/vls/iot/products/${p(id)}`,
+  method: 'delete'
+})
+
+export const cloneIotTemplate = (templateId, name) => request({
+  url: `/vls/iot/products/from-template/${p(templateId)}`,
+  method: 'post',
+  data: { name }
+})
+
+export const saveIotProductAsTemplate = (id) => request({
+  url: `/vls/iot/products/${p(id)}/save-as-template`,
+  method: 'post'
+})
+
+export const listIotTraits = () => request({
+  url: '/vls/iot/traits',
+  method: 'get'
+})
+
+export const getIotProductTsl = (id) => request({
+  url: `/vls/iot/products/${p(id)}/tsl`,
+  method: 'get'
+})
+
+export const saveIotProductTsl = (id, data) => request({
+  url: `/vls/iot/products/${p(id)}/tsl`,
+  method: 'put',
+  data
+})
+
+export const publishIotProductTsl = (id) => request({
+  url: `/vls/iot/products/${p(id)}/tsl/publish`,
+  method: 'post'
+})
+
+export const getIotIntegrationDoc = (id) => request({
+  url: `/vls/iot/products/${p(id)}/doc`,
+  method: 'get'
+})
+
+export const getIotVideoIntegration = (id) => request({
+  url: `/vls/iot/products/${p(id)}/video-integration`,
+  method: 'get'
+})
+
+export const createIotRestream = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/restreams`,
+  method: 'post',
+  data
+})
+
+export const deleteIotRestream = (productId, taskId) => request({
+  url: `/vls/iot/products/${p(productId)}/restreams/${p(taskId)}`,
+  method: 'delete'
+})
+
+export const listIotDevices = (params = {}) => request({
+  url: '/vls/iot/devices',
+  method: 'get',
+  params
+})
+
+export const getIotDevice = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}`,
+  method: 'get'
+})
+
+export const registerIotDevice = (data) => request({
+  url: '/vls/iot/devices',
+  method: 'post',
+  data
+})
+
+export const deleteIotDevice = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}`,
+  method: 'delete'
+})
+
+export const getIotSubDevices = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/sub-devices`,
+  method: 'get'
+})
+
+export const getIotDeviceShadow = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/shadow`,
+  method: 'get'
+})
+
+export const setIotDeviceDesired = (deviceId, properties, messageId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/shadow/desired`,
+  method: 'put',
+  data: { properties, messageId }
+})
+
+export const invokeIotDeviceService = (deviceId, identifier, params, messageId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/services/${p(identifier)}`,
+  method: 'post',
+  data: { params, messageId }
+})
+
+export const getIotDeviceCommands = (deviceId) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/commands`,
+  method: 'get'
+})
+
+export const getIotDeviceTelemetry = (deviceId, params = {}) => request({
+  url: `/vls/iot/devices/${p(deviceId)}/telemetry`,
+  method: 'get',
+  params
+})
+
+export const listIotTriggers = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/triggers`,
+  method: 'get'
+})
+
+export const saveIotTrigger = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/triggers`,
+  method: 'post',
+  data
+})
+
+export const deleteIotTrigger = (productId, triggerId) => request({
+  url: `/vls/iot/products/${p(productId)}/triggers/${p(triggerId)}`,
+  method: 'delete'
+})
+
+export const listIotAlarmLogs = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/alarm-logs`,
+  method: 'get'
+})
+
+export const listIotSchedules = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/schedules`,
+  method: 'get'
+})
+
+export const saveIotSchedule = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/schedules`,
+  method: 'post',
+  data
+})
+
+export const deleteIotSchedule = (productId, taskId) => request({
+  url: `/vls/iot/products/${p(productId)}/schedules/${p(taskId)}`,
+  method: 'delete'
+})
+
+export const runIotScheduleNow = (productId, taskId) => request({
+  url: `/vls/iot/products/${p(productId)}/schedules/${p(taskId)}/run-now`,
+  method: 'post'
+})
+
+export const listIotScheduleLogs = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/schedule-logs`,
+  method: 'get'
+})
+
+export const listIotRoutes = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/routes`,
+  method: 'get'
+})
+
+export const saveIotRoute = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/routes`,
+  method: 'post',
+  data
+})
+
+export const deleteIotRoute = (productId, routeId) => request({
+  url: `/vls/iot/products/${p(productId)}/routes/${p(routeId)}`,
+  method: 'delete'
+})
+
+export const listIotCodecs = (productId) => request({
+  url: `/vls/iot/products/${p(productId)}/codecs`,
+  method: 'get'
+})
+
+export const saveIotCodec = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/codecs`,
+  method: 'post',
+  data
+})
+
+export const deleteIotCodec = (productId, codecId) => request({
+  url: `/vls/iot/products/${p(productId)}/codecs/${p(codecId)}`,
+  method: 'delete'
+})
+
+export const simulateIotFeed = (productId, data) => request({
+  url: `/vls/iot/products/${p(productId)}/feed-test`,
+  method: 'post',
+  data
+})
+
+export const generateIotModelDescription = (data) => request({
+  url: '/vls/iot/products/ai/generate-description',
+  method: 'post',
+  data,
+  timeout: 90000
+})
+
+export async function generateIotModelDescriptionWithOortCloud(data) {
+  try {
+    return await generateIotModelDescription(data)
+  } catch (err) {
+    const msg = String(err?.message || '')
+    if (!msg.includes('OortCloud')) {
+      throw err
+    }
+    try {
+      const tenantMode = getPlatformAccessToken() ? 'multi' : 'single'
+      const synced = await syncLlmAuthorization(tenantMode, { automatic: true })
+      if (synced?.authorized) {
+        return await generateIotModelDescription(data)
+      }
+    } catch {
+      // Fall through and let caller guide the user to authorize OortCloud.
+    }
+    throw err
+  }
+}

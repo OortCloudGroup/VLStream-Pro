@@ -1,0 +1,347 @@
+<template>
+  <div v-loading="loading" class="iot-detail-page">
+    <div class="detail-header">
+      <div class="header-left">
+        <el-button link @click="router.push('/device-models')">← {{ $tp('设备模型') }}</el-button>
+        <h2>{{ device.deviceName || deviceId }}</h2>
+        <el-tag size="small" :type="device.onlineStatus === 'ONLINE' ? 'success' : 'info'">{{ device.onlineStatus }}</el-tag>
+        <el-tag size="small" effect="plain">{{ device.nodeType }}</el-tag>
+        <span class="meta-text">{{ device.productKey }} · v{{ device.modelVersion || 1 }}</span>
+      </div>
+      <div class="header-right">
+        <span v-if="device.parentGatewayDeviceId" class="meta-text">
+          {{ $tp('所属网关') }}：
+          <el-button link type="primary" @click="router.push(`/iot-devices/${encodeURIComponent(device.parentGatewayDeviceId)}`)">
+            {{ device.parentGatewayDeviceId }}
+          </el-button>
+        </span>
+        <el-button size="small" @click="loadAll">{{ $tp('刷新状态') }}</el-button>
+      </div>
+    </div>
+
+    <!-- Video & PTZ Trait Panel (automatically shown when product mounts video_stream or ptz_control) -->
+    <div v-if="hasVideoTrait || hasPtzTrait" class="panel-card video-trait-card">
+      <div class="card-header">
+        <h3>{{ $tp('媒体面视频与云台控制 (Video & PTZ Trait)') }}</h3>
+        <span class="meta-text">{{ $tp('音视频流走 WVP / ZLMediaKit 独立媒体面，物模型仅同步通道状态与信令') }}</span>
+      </div>
+      <div class="video-trait-grid">
+        <div class="video-box">
+          <VlsDevicePlayer v-if="wvpVideoRef" :device="wvpVideoRef" />
+          <div v-else class="video-placeholder">
+            <div>
+              <strong>{{ $tp('已挂载 video_stream Trait') }}</strong>
+              <p>{{ $tp('主码流') }}: {{ shadow.reported?.main_stream_url || $tp('待设备上报或 WVP 绑定') }}</p>
+              <p>{{ $tp('分辨率') }}: {{ shadow.reported?.resolution || '-' }} · {{ $tp('码率') }}: {{ shadow.reported?.bitrate_kbps || '-' }} kbps</p>
+            </div>
+          </div>
+        </div>
+        <div v-if="hasPtzTrait" class="ptz-box">
+          <h4>{{ $tp('云台控制 (ptz_control)') }}</h4>
+          <div class="ptz-pad">
+            <el-button size="small" @click="invokePtz('UP')">▲</el-button>
+            <div class="ptz-mid">
+              <el-button size="small" @click="invokePtz('LEFT')">◀</el-button>
+              <el-button size="small" type="danger" plain @click="invokeSimpleService('ptz_stop')">■</el-button>
+              <el-button size="small" @click="invokePtz('RIGHT')">▶</el-button>
+            </div>
+            <el-button size="small" @click="invokePtz('DOWN')">▼</el-button>
+          </div>
+          <div class="ptz-meta">
+            <span>Pan: {{ shadow.reported?.pan_angle ?? '-' }}°</span>
+            <span>Tilt: {{ shadow.reported?.tilt_angle ?? '-' }}°</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Schema-Driven Properties & Shadow Desired Control -->
+    <div class="panel-card">
+      <div class="card-header">
+        <h3>{{ $tp('实时属性与设备影子 (Reported vs Desired)') }}</h3>
+        <span class="meta-text">
+          Reported v{{ shadow.reportedVersion || 0 }} · Desired v{{ shadow.desiredVersion || 0 }}
+          <el-tag v-if="hasDelta" size="small" type="warning" style="margin-left: 8px">Delta {{ $tp('待同步') }}</el-tag>
+        </span>
+      </div>
+      <div class="props-grid">
+        <div v-for="prop in tsl.properties" :key="prop.identifier" class="prop-card">
+          <div class="prop-head">
+            <span class="prop-name">{{ prop.name }}</span>
+            <el-tag size="small" :type="prop.accessMode === 'rw' ? 'success' : 'info'">{{ prop.accessMode }}</el-tag>
+          </div>
+          <div class="prop-value">
+            {{ formatPropValue(prop) }}
+            <span v-if="prop.specs?.unit" class="prop-unit">{{ prop.specs.unit }}</span>
+          </div>
+          <div class="prop-id">{{ prop.identifier }}</div>
+          <div v-if="prop.accessMode === 'rw'" class="prop-control">
+            <el-switch
+              v-if="prop.dataType === 'BOOL'"
+              v-model="desiredDraft[prop.identifier]"
+              @change="val => sendDesired(prop.identifier, val)"
+            />
+            <div v-else class="inline-set">
+              <el-input v-model="desiredDraft[prop.identifier]" size="small" style="width: 110px" />
+              <el-button size="small" type="primary" plain @click="sendDesired(prop.identifier, desiredDraft[prop.identifier])">{{ $tp('下发') }}</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Historical Telemetry SVG Chart -->
+    <div class="panel-card">
+      <div class="card-header">
+        <h3>{{ $tp('历史遥测时序曲线 (IotTelemetryStore)') }}</h3>
+        <el-select v-model="selectedMetric" size="small" style="width: 220px" @change="loadTelemetry">
+          <el-option v-for="p in numericProperties" :key="p.identifier" :label="`${p.name} (${p.identifier})`" :value="p.identifier" />
+        </el-select>
+      </div>
+      <div v-if="!telemetryPoints.length" class="empty-chart">{{ $tp('暂无该指标历史采样数据') }}</div>
+      <div v-else class="chart-wrap">
+        <svg viewBox="0 0 600 160" class="telemetry-svg">
+          <polyline fill="none" stroke="#1a53ff" stroke-width="2" :points="chartPolyline" />
+          <circle v-for="(pt, idx) in chartCoords" :key="idx" :cx="pt.x" :cy="pt.y" r="3" fill="#1a53ff" />
+        </svg>
+        <div class="chart-axis">
+          <span>{{ $tp('最小') }}: {{ chartBounds.min }}</span>
+          <span>{{ $tp('最新') }}: {{ telemetryPoints[telemetryPoints.length - 1]?.valueNum }}</span>
+          <span>{{ $tp('最大') }}: {{ chartBounds.max }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Schema-Driven Service Control & Command Log -->
+    <div class="two-col">
+      <div class="panel-card">
+        <div class="card-header"><h3>{{ $tp('控制面板 (TSL Services)') }}</h3></div>
+        <div v-if="!tsl.services?.length" class="empty-chart">{{ $tp('该模型未定义控制服务') }}</div>
+        <div v-else class="svc-list">
+          <div v-for="svc in tsl.services" :key="svc.identifier" class="svc-item">
+            <div>
+              <strong>{{ svc.name }}</strong>
+              <div class="prop-id">{{ svc.identifier }} · {{ svc.callType }}</div>
+            </div>
+            <el-button type="primary" size="small" @click="invokeSimpleService(svc.identifier)">{{ $tp('执行') }}</el-button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="card-header"><h3>{{ $tp('最近指令下发追踪') }}</h3></div>
+        <el-table :data="commands" border size="small" max-height="240">
+          <el-table-column prop="identifier" :label="$tp('指令/属性')" width="140" />
+          <el-table-column prop="commandType" :label="$tp('类型')" width="130" />
+          <el-table-column prop="status" :label="$tp('状态')" width="100" />
+          <el-table-column prop="messageId" label="MessageId" show-overflow-tooltip />
+        </el-table>
+      </div>
+    </div>
+
+    <!-- Gateway Sub-Devices Panel -->
+    <div v-if="device.nodeType === 'GATEWAY'" class="panel-card">
+      <div class="card-header"><h3>{{ $tp('网关下挂子设备拓扑') }}</h3></div>
+      <el-table :data="subDevices" border size="small">
+        <el-table-column prop="deviceName" :label="$tp('子设备名称')" />
+        <el-table-column prop="deviceId" :label="$tp('子设备ID')" />
+        <el-table-column prop="productKey" label="ProductKey" />
+        <el-table-column prop="onlineStatus" :label="$tp('在线状态')" width="110" />
+        <el-table-column :label="$tp('操作')" width="100">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="router.push(`/iot-devices/${encodeURIComponent(row.deviceId)}`)">{{ $tp('进入详情') }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import {
+  getIotDevice,
+  getIotDeviceCommands,
+  getIotDeviceShadow,
+  getIotDeviceTelemetry,
+  getIotProductTsl,
+  getIotSubDevices,
+  invokeIotDeviceService,
+  setIotDeviceDesired
+} from '@/api/proIot'
+import { translatePhrase as tp } from '@/i18n'
+
+defineOptions({ name: 'IotDeviceDetailView' })
+
+const VlsDevicePlayer = defineAsyncComponent(() => import('@/components/VlsDevicePlayer.vue'))
+
+const route = useRoute()
+const router = useRouter()
+const deviceId = computed(() => String(route.params.deviceId || ''))
+
+const loading = ref(false)
+const device = ref({})
+const traitCodes = ref([])
+const tsl = ref({ properties: [], events: [], services: [] })
+const shadow = ref({ reported: {}, desired: {}, delta: {} })
+const desiredDraft = reactive({})
+const telemetryPoints = ref([])
+const selectedMetric = ref('')
+const commands = ref([])
+const subDevices = ref([])
+
+const hasVideoTrait = computed(() => traitCodes.value.includes('video_stream'))
+const hasPtzTrait = computed(() => traitCodes.value.includes('ptz_control'))
+const hasDelta = computed(() => Object.keys(shadow.value?.delta || {}).length > 0)
+const numericProperties = computed(() => (tsl.value.properties || []).filter(p => ['INT', 'FLOAT', 'DOUBLE', 'NUMERIC'].includes(p.dataType)))
+
+const wvpVideoRef = computed(() => {
+  if (!device.value.externalAdapterRefJson) return null
+  try {
+    const refObj = JSON.parse(device.value.externalAdapterRefJson)
+    return refObj?.wvpRowId ? { deviceId: device.value.deviceId, deviceName: device.value.deviceName, ...refObj } : null
+  } catch {
+    return null
+  }
+})
+
+const chartBounds = computed(() => {
+  const vals = telemetryPoints.value.map(p => Number(p.valueNum)).filter(v => Number.isFinite(v))
+  if (!vals.length) return { min: 0, max: 100 }
+  const min = Math.min(...vals)
+  const max = Math.max(...vals)
+  return { min, max: max === min ? min + 1 : max }
+})
+
+const chartCoords = computed(() => {
+  const pts = telemetryPoints.value.filter(p => Number.isFinite(Number(p.valueNum)))
+  if (!pts.length) return []
+  const { min, max } = chartBounds.value
+  return pts.map((p, idx) => {
+    const x = pts.length === 1 ? 300 : (20 + (idx / (pts.length - 1)) * 560)
+    const y = 140 - ((Number(p.valueNum) - min) / (max - min)) * 120
+    return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) }
+  })
+})
+
+const chartPolyline = computed(() => chartCoords.value.map(c => `${c.x},${c.y}`).join(' '))
+
+function formatPropValue(prop) {
+  const val = shadow.value?.reported?.[prop.identifier]
+  if (val === undefined || val === null) return '-'
+  return String(val)
+}
+
+async function loadTelemetry() {
+  if (!selectedMetric.value) {
+    telemetryPoints.value = []
+    return
+  }
+  const res = await getIotDeviceTelemetry(deviceId.value, { identifier: selectedMetric.value, limit: 60 })
+  telemetryPoints.value = Array.isArray(res?.data) ? res.data : []
+}
+
+async function loadAll() {
+  loading.value = true
+  try {
+    const devRes = await getIotDevice(deviceId.value)
+    device.value = devRes?.data || {}
+
+    const [tslRes, shadowRes, cmdRes] = await Promise.allSettled([
+      device.value.productId ? getIotProductTsl(device.value.productId) : Promise.resolve(null),
+      getIotDeviceShadow(deviceId.value),
+      getIotDeviceCommands(deviceId.value)
+    ])
+
+    if (tslRes.status === 'fulfilled' && tslRes.value?.data) {
+      tsl.value = tslRes.value.data.tsl || { properties: [], events: [], services: [] }
+      traitCodes.value = tslRes.value.data.traitCodes || []
+      if (!selectedMetric.value && numericProperties.value.length) {
+        selectedMetric.value = numericProperties.value[0].identifier
+      }
+    }
+    if (shadowRes.status === 'fulfilled' && shadowRes.value?.data) {
+      shadow.value = shadowRes.value.data
+      for (const p of tsl.value.properties || []) {
+        desiredDraft[p.identifier] = shadow.value.desired?.[p.identifier] ?? shadow.value.reported?.[p.identifier] ?? (p.dataType === 'BOOL' ? false : '')
+      }
+    }
+    if (cmdRes.status === 'fulfilled') {
+      commands.value = Array.isArray(cmdRes.value?.data) ? cmdRes.value.data : []
+    }
+    if (device.value.nodeType === 'GATEWAY') {
+      const subRes = await getIotSubDevices(deviceId.value)
+      subDevices.value = Array.isArray(subRes?.data) ? subRes.data : []
+    }
+    await loadTelemetry()
+  } finally {
+    loading.value = false
+  }
+}
+
+async function sendDesired(identifier, rawVal) {
+  const propDef = (tsl.value.properties || []).find(p => p.identifier === identifier)
+  let value = rawVal
+  if (propDef && ['INT', 'FLOAT', 'DOUBLE', 'NUMERIC'].includes(propDef.dataType)) {
+    value = Number(rawVal)
+  }
+  await setIotDeviceDesired(deviceId.value, { [identifier]: value })
+  ElMessage.success(tp('影子期望值已下发'))
+  await loadAll()
+}
+
+async function invokeSimpleService(identifier, params = {}) {
+  await invokeIotDeviceService(deviceId.value, identifier, params)
+  ElMessage.success(tp('服务指令已发送'))
+  const res = await getIotDeviceCommands(deviceId.value)
+  commands.value = Array.isArray(res?.data) ? res.data : []
+}
+
+async function invokePtz(direction) {
+  await invokeSimpleService('ptz_move', { direction, speed: 5 })
+}
+
+watch(deviceId, () => {
+  void loadAll()
+})
+
+onMounted(() => {
+  void loadAll()
+})
+</script>
+
+<style scoped>
+.iot-detail-page { padding: 20px; background: #f5f7fa; min-height: 100%; display: flex; flex-direction: column; gap: 16px; }
+.detail-header { background: #fff; padding: 14px 20px; border-radius: 10px; border: 1px solid #eef1f6; display: flex; justify-content: space-between; align-items: center; }
+.header-left, .header-right { display: flex; align-items: center; gap: 10px; }
+.header-left h2 { margin: 0; font-size: 18px; }
+.meta-text { font-size: 12px; color: #64748b; }
+.panel-card { background: #fff; border-radius: 10px; padding: 18px 20px; border: 1px solid #eef1f6; }
+.card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.card-header h3 { margin: 0; font-size: 15px; border-left: 4px solid #1a53ff; padding-left: 10px; }
+.video-trait-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+.video-box { background: #0f172a; border-radius: 8px; min-height: 220px; overflow: hidden; display: flex; align-items: center; justify-content: center; color: #e2e8f0; }
+.video-placeholder { padding: 24px; text-align: center; font-size: 13px; }
+.ptz-box { background: #f8fafc; border-radius: 8px; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.ptz-box h4 { margin: 0; font-size: 14px; }
+.ptz-pad { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ptz-mid { display: flex; gap: 6px; }
+.ptz-meta { display: flex; gap: 12px; font-size: 12px; color: #475569; }
+.props-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) { .props-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.prop-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.prop-head { display: flex; justify-content: space-between; align-items: center; }
+.prop-name { font-size: 13px; font-weight: 600; color: #0f172a; }
+.prop-value { font-size: 20px; font-weight: 700; color: #1a53ff; }
+.prop-unit { font-size: 12px; font-weight: 400; color: #64748b; }
+.prop-id { font-size: 11px; color: #94a3b8; }
+.inline-set { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.empty-chart { color: #94a3b8; font-size: 13px; padding: 24px 0; text-align: center; }
+.telemetry-svg { width: 100%; height: 160px; background: #f8fafc; border-radius: 8px; }
+.chart-axis { display: flex; justify-content: space-between; font-size: 12px; color: #64748b; margin-top: 6px; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.svc-list { display: flex; flex-direction: column; gap: 10px; }
+.svc-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; }
+</style>

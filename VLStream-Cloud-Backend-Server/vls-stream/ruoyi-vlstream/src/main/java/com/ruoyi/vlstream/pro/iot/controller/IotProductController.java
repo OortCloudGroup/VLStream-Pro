@@ -1,0 +1,170 @@
+package com.ruoyi.vlstream.pro.iot.controller;
+
+import cn.dev33.satoken.annotation.SaCheckLogin;
+import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
+import com.ruoyi.vlstream.pro.iot.adapter.WvpVideoTraitAdapter;
+import com.ruoyi.vlstream.pro.iot.entity.IotProduct;
+import com.ruoyi.vlstream.pro.iot.entity.IotVideoRestreamTask;
+import com.ruoyi.vlstream.pro.iot.service.IotAiCopywritingService;
+import com.ruoyi.vlstream.pro.iot.service.IotProductService;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import org.springblade.core.tool.api.R;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/vls/iot/products")
+@SaCheckLogin
+@RequiredArgsConstructor
+public class IotProductController {
+
+    private final IotProductService productService;
+    private final WvpVideoTraitAdapter videoTraitAdapter;
+    private final IotAiCopywritingService aiCopywritingService;
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping
+    public R<?> list(@RequestParam(required = false) String keyword,
+                     @RequestParam(required = false) String nodeType) {
+        return R.data(productService.listProducts(keyword, nodeType));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:add"}, mode = SaMode.OR)
+    @GetMapping("/templates")
+    public R<?> templates() {
+        return R.data(productService.listTemplates());
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping("/{id}")
+    public R<?> detail(@PathVariable String id) {
+        return R.data(productService.getProduct(id));
+    }
+
+    @SaCheckPermission("vls:iot:product:add")
+    @PostMapping
+    public R<?> create(@RequestBody CreateProductRequest body) {
+        IotProduct p = new IotProduct();
+        if (body != null) {
+            p.setName(body.getName());
+            p.setProductKey(body.getProductKey());
+            p.setVendor(body.getVendor());
+            p.setNodeType(body.getNodeType());
+            p.setProtocolType(body.getProtocolType());
+            p.setDataFormat(body.getDataFormat());
+            p.setTraitCodesJson(body.getTraitCodesJson());
+            p.setIconUrl(body.getIconUrl());
+            p.setCoverImagesJson(body.getCoverImagesJson());
+            p.setDescription(body.getDescription());
+            p.setDetailHtml(body.getDetailHtml());
+        }
+        return R.data(productService.createProduct(p, body == null ? null : body.getTslJson()));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PutMapping("/{id}")
+    public R<?> update(@PathVariable String id, @RequestBody IotProduct body) {
+        return R.data(productService.updateProduct(id, body));
+    }
+
+    @SaCheckPermission("vls:iot:product:delete")
+    @DeleteMapping("/{id}")
+    public R<?> delete(@PathVariable String id) {
+        productService.deleteProduct(id);
+        return R.success("设备模型已删除");
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:add", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @PostMapping("/ai/generate-description")
+    public R<?> generateDescription(@RequestBody IotAiCopywritingService.GenerateDescriptionRequest body) {
+        return R.data(aiCopywritingService.generateModelDescription(body));
+    }
+
+    @SaCheckPermission("vls:iot:product:add")
+    @PostMapping("/from-template/{templateId}")
+    public R<?> cloneFromTemplate(@PathVariable String templateId,
+                                  @RequestBody(required = false) CloneTemplateRequest body) {
+        return R.data(productService.cloneFromTemplate(templateId, body == null ? null : body.getName()));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/{id}/save-as-template")
+    public R<?> saveAsTemplate(@PathVariable String id) {
+        return R.data(productService.saveAsTemplate(id));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit", "vls:iot:device:view"}, mode = SaMode.OR)
+    @GetMapping("/{id}/tsl")
+    public R<?> getTsl(@PathVariable String id) {
+        return R.data(productService.getTslOverview(id));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PutMapping("/{id}/tsl")
+    public R<?> saveTsl(@PathVariable String id, @RequestBody SaveTslRequest body) {
+        return R.data(productService.saveDraftTsl(id,
+                body == null ? null : body.getTslJson(),
+                body == null ? null : body.getTraitCodes()));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/{id}/tsl/publish")
+    public R<?> publishTsl(@PathVariable String id) {
+        return R.data(productService.publishTsl(id));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping("/{id}/doc")
+    public R<?> integrationDoc(@PathVariable String id) {
+        return R.data(productService.generateIntegrationDoc(id));
+    }
+
+    @SaCheckPermission(value = {"vls:iot:product:list", "vls:iot:product:edit"}, mode = SaMode.OR)
+    @GetMapping("/{id}/video-integration")
+    public R<?> videoIntegration(@PathVariable String id) {
+        return R.data(videoTraitAdapter.getVideoIntegrationOverview(id));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @PostMapping("/{id}/restreams")
+    public R<?> createRestream(@PathVariable String id, @RequestBody IotVideoRestreamTask body) {
+        return R.data(videoTraitAdapter.createRestreamTask(id, body));
+    }
+
+    @SaCheckPermission("vls:iot:product:edit")
+    @DeleteMapping("/{id}/restreams/{taskId}")
+    public R<?> deleteRestream(@PathVariable String id, @PathVariable String taskId) {
+        videoTraitAdapter.deleteRestreamTask(id, taskId);
+        return R.success("转推任务已删除");
+    }
+
+    @Data
+    public static class CreateProductRequest {
+        private String name;
+        private String productKey;
+        private String vendor;
+        private String nodeType;
+        private String protocolType;
+        private String dataFormat;
+        private String traitCodesJson;
+        private String iconUrl;
+        private String coverImagesJson;
+        private String description;
+        private String detailHtml;
+        private String tslJson;
+    }
+
+    @Data
+    public static class CloneTemplateRequest {
+        private String name;
+    }
+
+    @Data
+    public static class SaveTslRequest {
+        private String tslJson;
+        private List<String> traitCodes;
+    }
+}

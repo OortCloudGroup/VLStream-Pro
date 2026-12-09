@@ -1,0 +1,252 @@
+package com.ruoyi.vlstream.pro.iot.service;
+
+import cn.hutool.json.JSONArray;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
+import com.ruoyi.common.exception.ServiceException;
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Component;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Validates Thing Specification Language (TSL) schemas and runtime property/event/service payloads.
+ */
+@Component
+public class IotTslValidator {
+
+    private static final Set<String> VALID_DATA_TYPES = new HashSet<String>(Arrays.asList(
+            "INT", "FLOAT", "DOUBLE", "NUMERIC", "STRING", "BOOL", "ENUM", "JSON"
+    ));
+
+    public JSONObject normalizeAndValidateTsl(String rawTslJson) {
+        JSONObject root;
+        try {
+            root = StringUtils.isBlank(rawTslJson) ? new JSONObject() : JSONUtil.parseObj(rawTslJson);
+        } catch (Exception ex) {
+            throw new ServiceException("TSL JSON 格式不合法: " + ex.getMessage(), 400);
+        }
+        JSONArray properties = ensureArray(root, "properties");
+        JSONArray events = ensureArray(root, "events");
+        JSONArray services = ensureArray(root, "services");
+
+        Set<String> propIds = new HashSet<String>();
+        for (int i = 0; i < properties.size(); i++) {
+            JSONObject prop = properties.getJSONObject(i);
+            String id = requireIdentifier(prop, "属性");
+            if (!propIds.add(id)) {
+                throw new ServiceException("存在重复的属性标识: " + id, 400);
+            }
+            String dataType = StringUtils.upperCase(StringUtils.trimToEmpty(prop.getStr("dataType")));
+            if ("NUMUIC".equals(dataType)) {
+                throw new ServiceException("字段类型 NUMUIC 为非法拼写，请使用 NUMERIC / DOUBLE / INT", 400);
+            }
+            if (!VALID_DATA_TYPES.contains(dataType)) {
+                throw new ServiceException("不支持的属性类型 " + dataType + " (" + id + ")", 400);
+            }
+            prop.set("dataType", dataType);
+            String accessMode = StringUtils.lowerCase(StringUtils.defaultIfBlank(prop.getStr("accessMode"), "r"));
+            if (!"r".equals(accessMode) && !"rw".equals(accessMode)) {
+                throw new ServiceException("属性 accessMode 仅允许 r 或 rw (" + id + ")", 400);
+            }
+            prop.set("accessMode", accessMode);
+            if (!(prop.get("specs") instanceof JSONObject)) {
+                prop.set("specs", new JSONObject());
+            }
+        }
+
+        Set<String> eventIds = new HashSet<String>();
+        for (int i = 0; i < events.size(); i++) {
+            JSONObject evt = events.getJSONObject(i);
+            String id = requireIdentifier(evt, "事件");
+            if (!eventIds.add(id)) {
+                throw new ServiceException("存在重复的事件标识: " + id, 400);
+            }
+            if (StringUtils.isBlank(evt.getStr("level"))) {
+                evt.set("level", "info");
+            }
+            ensureArray(evt, "outputParams");
+        }
+
+        Set<String> serviceIds = new HashSet<String>();
+        for (int i = 0; i < services.size(); i++) {
+            JSONObject svc = services.getJSONObject(i);
+            String id = requireIdentifier(svc, "服务");
+            if (!serviceIds.add(id)) {
+                throw new ServiceException("存在重复的服务标识: " + id, 400);
+            }
+            String callType = StringUtils.lowerCase(StringUtils.defaultIfBlank(svc.getStr("callType"), "sync"));
+            if (!"sync".equals(callType) && !"async".equals(callType)) {
+                throw new ServiceException("服务 callType 仅允许 sync 或 async (" + id + ")", 400);
+            }
+            svc.set("callType", callType);
+            ensureArray(svc, "inputParams");
+            ensureArray(svc, "outputParams");
+        }
+
+        JSONObject normalized = new JSONObject();
+        normalized.set("properties", properties);
+        normalized.set("events", events);
+        normalized.set("services", services);
+        return normalized;
+    }
+
+    public Map<String, JSONObject> indexProperties(String tslJson) {
+        Map<String, JSONObject> map = new HashMap<String, JSONObject>();
+        if (StringUtils.isBlank(tslJson)) {
+            return map;
+        }
+        JSONObject root = JSONUtil.parseObj(tslJson);
+        JSONArray props = root.getJSONArray("properties");
+        if (props != null) {
+            for (int i = 0; i < props.size(); i++) {
+                JSONObject p = props.getJSONObject(i);
+                if (p != null && StringUtils.isNotBlank(p.getStr("identifier"))) {
+                    map.put(p.getStr("identifier"), p);
+                }
+            }
+        }
+        return map;
+    }
+
+    public Map<String, JSONObject> indexEvents(String tslJson) {
+        Map<String, JSONObject> map = new HashMap<String, JSONObject>();
+        if (StringUtils.isBlank(tslJson)) {
+            return map;
+        }
+        JSONObject root = JSONUtil.parseObj(tslJson);
+        JSONArray events = root.getJSONArray("events");
+        if (events != null) {
+            for (int i = 0; i < events.size(); i++) {
+                JSONObject e = events.getJSONObject(i);
+                if (e != null && StringUtils.isNotBlank(e.getStr("identifier"))) {
+                    map.put(e.getStr("identifier"), e);
+                }
+            }
+        }
+        return map;
+    }
+
+    public Map<String, JSONObject> indexServices(String tslJson) {
+        Map<String, JSONObject> map = new HashMap<String, JSONObject>();
+        if (StringUtils.isBlank(tslJson)) {
+            return map;
+        }
+        JSONObject root = JSONUtil.parseObj(tslJson);
+        JSONArray services = root.getJSONArray("services");
+        if (services != null) {
+            for (int i = 0; i < services.size(); i++) {
+                JSONObject s = services.getJSONObject(i);
+                if (s != null && StringUtils.isNotBlank(s.getStr("identifier"))) {
+                    map.put(s.getStr("identifier"), s);
+                }
+            }
+        }
+        return map;
+    }
+
+    public void validateReportedProperties(String tslJson, Map<String, Object> values) {
+        if (values == null || values.isEmpty()) {
+            throw new ServiceException("上报属性不能为空", 400);
+        }
+        Map<String, JSONObject> index = indexProperties(tslJson);
+        if (index.isEmpty()) {
+            return;
+        }
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            JSONObject specDef = index.get(entry.getKey());
+            if (specDef == null) {
+                throw new ServiceException("未在物模型中定义的属性: " + entry.getKey(), 400);
+            }
+            validatePropertyValue(entry.getKey(), specDef, entry.getValue());
+        }
+    }
+
+    public void validateDesiredProperties(String tslJson, Map<String, Object> desired) {
+        if (desired == null || desired.isEmpty()) {
+            throw new ServiceException("期望属性不能为空", 400);
+        }
+        Map<String, JSONObject> index = indexProperties(tslJson);
+        for (Map.Entry<String, Object> entry : desired.entrySet()) {
+            JSONObject specDef = index.get(entry.getKey());
+            if (specDef == null) {
+                throw new ServiceException("未在物模型中定义的属性: " + entry.getKey(), 400);
+            }
+            if (!"rw".equalsIgnoreCase(specDef.getStr("accessMode"))) {
+                throw new ServiceException("只读属性不允许写入期望值: " + entry.getKey(), 400);
+            }
+            validatePropertyValue(entry.getKey(), specDef, entry.getValue());
+        }
+    }
+
+    public void validatePropertyValue(String identifier, JSONObject propDef, Object rawValue) {
+        if (rawValue == null) {
+            return;
+        }
+        String dataType = StringUtils.upperCase(propDef.getStr("dataType"));
+        JSONObject specs = propDef.getJSONObject("specs");
+        if ("INT".equals(dataType) || "FLOAT".equals(dataType) || "DOUBLE".equals(dataType) || "NUMERIC".equals(dataType)) {
+            double num;
+            if (rawValue instanceof Number) {
+                num = ((Number) rawValue).doubleValue();
+            } else {
+                try {
+                    num = Double.parseDouble(String.valueOf(rawValue));
+                } catch (NumberFormatException ex) {
+                    throw new ServiceException("属性 " + identifier + " 需要数值类型", 400);
+                }
+            }
+            if (specs != null) {
+                Double min = specs.getDouble("min");
+                Double max = specs.getDouble("max");
+                if (min != null && num < min) {
+                    throw new ServiceException("属性 " + identifier + " 超出最小值限制 (" + min + ")", 400);
+                }
+                if (max != null && num > max) {
+                    throw new ServiceException("属性 " + identifier + " 超出最大值限制 (" + max + ")", 400);
+                }
+            }
+        } else if ("BOOL".equals(dataType)) {
+            String s = String.valueOf(rawValue).trim().toLowerCase();
+            if (!(rawValue instanceof Boolean) && !"true".equals(s) && !"false".equals(s) && !"0".equals(s) && !"1".equals(s)) {
+                throw new ServiceException("属性 " + identifier + " 需要布尔值 (true/false/0/1)", 400);
+            }
+        } else if ("ENUM".equals(dataType) && specs != null) {
+            JSONObject enumMap = specs.getJSONObject("enumMap");
+            if (enumMap != null && !enumMap.isEmpty() && !enumMap.containsKey(String.valueOf(rawValue))) {
+                throw new ServiceException("属性 " + identifier + " 不在允许的枚举范围内", 400);
+            }
+        } else if ("STRING".equals(dataType) && specs != null) {
+            Integer maxLength = specs.getInt("maxLength");
+            if (maxLength != null && String.valueOf(rawValue).length() > maxLength) {
+                throw new ServiceException("属性 " + identifier + " 长度超过限制 (" + maxLength + ")", 400);
+            }
+        }
+    }
+
+    private static JSONArray ensureArray(JSONObject obj, String key) {
+        Object val = obj.get(key);
+        if (val instanceof JSONArray) {
+            return (JSONArray) val;
+        }
+        JSONArray arr = new JSONArray();
+        obj.set(key, arr);
+        return arr;
+    }
+
+    private static String requireIdentifier(JSONObject item, String label) {
+        if (item == null) {
+            throw new ServiceException(label + "定义不能为空", 400);
+        }
+        String id = StringUtils.trimToEmpty(item.getStr("identifier"));
+        if (!id.matches("^[A-Za-z][A-Za-z0-9_]{0,63}$")) {
+            throw new ServiceException(label + "标识格式不合法（需字母开头，仅含字母数字下划线）: " + id, 400);
+        }
+        item.set("identifier", id);
+        return id;
+    }
+}

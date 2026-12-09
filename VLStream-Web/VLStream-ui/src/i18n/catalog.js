@@ -4,6 +4,7 @@ import { runtimeEnglish } from './runtimeEnglish.js'
 import { uiEnglish } from './uiEnglish.js'
 import { gbHelpEnglish } from './gbHelpPhrases.js'
 import { recordingEnglish } from './recordingEnglish.js'
+import { proEnglish } from './proEnglish.js'
 import { LANGUAGES } from './languages.js'
 
 const localeColumns = ['zh-CN', 'en-US', 'es-ES', 'ar', 'de-DE', 'fr-FR', 'ja-JP', 'pt-BR', 'ru-RU', 'ko-KR', 'id-ID', 'tr-TR', 'fa-IR']
@@ -481,7 +482,7 @@ catalogTsv.trim().split('\n').forEach((line, lineIndex) => {
 })
 
 // Preserve reviewed locale entries; untranslated UI phrases fall back to English (or source for zh-TW).
-Object.entries({ ...uiEnglish, ...gbHelpEnglish, ...computeEnglish, ...siteEnglish, ...runtimeEnglish, ...recordingEnglish }).forEach(([source, english]) => {
+Object.entries({ ...uiEnglish, ...gbHelpEnglish, ...computeEnglish, ...siteEnglish, ...runtimeEnglish, ...recordingEnglish, ...proEnglish }).forEach(([source, english]) => {
   ownCatalogCodes.forEach(code => {
     phraseCatalog[code][source] ||= code === 'zh-CN' || code === 'zh-TW' ? source : english
   })

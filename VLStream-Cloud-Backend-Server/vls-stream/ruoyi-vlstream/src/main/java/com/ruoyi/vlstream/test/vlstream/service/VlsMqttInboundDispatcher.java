@@ -10,6 +10,7 @@ package com.ruoyi.vlstream.test.vlstream.service;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.ruoyi.vlstream.pro.iot.mqtt.VlsMqttV2CompatBridge;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -28,6 +29,9 @@ public class VlsMqttInboundDispatcher {
 
 	@Autowired(required = false)
 	private DeviceEventFlowDiagnostics diagnostics;
+
+	@Autowired(required = false)
+	private VlsMqttV2CompatBridge v2CompatBridge;
 
 	public JSONObject dispatch(String topic, String rawPayload) {
 		try {
@@ -55,7 +59,15 @@ public class VlsMqttInboundDispatcher {
 			}
 			for (VlsMqttMessageHandler handler : messageHandlers) {
 				if (handler.supports(mainBizType, subBizType)) {
-					return handler.handle(envelope, rawPayload);
+					JSONObject result = handler.handle(envelope, rawPayload);
+					if (v2CompatBridge != null) {
+						try {
+							v2CompatBridge.bridgeInbound(envelope, rawPayload);
+						} catch (Exception bridgeEx) {
+							log.warn("v2.2 compat bridge failed quietly: {}", bridgeEx.getMessage());
+						}
+					}
+					return result;
 				}
 			}
 			log.debug("No VLS MQTT handler registered: mainBizType={}, subBizType={}",
